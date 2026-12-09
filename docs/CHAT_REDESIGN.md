@@ -1,12 +1,12 @@
 # Kakehashi: conversation-first Android UI
 
-The home screen opens on Chat. Activity is a separate view of tool runs from the current session, not a new background task system. A bottom switcher leaves the conversation free of controls. Workspace and routing live in a compact top menu; the composer keeps workspace and voice one tap away. Suggested prompts fill the draft without sending anything.
+Chat and Activity sit in a pill-shaped bottom dock. Chat uses charcoal replies and warm dark outgoing bubbles on a true-black canvas. Open the full-height navigation drawer to switch views, choose a workspace, see provider routing, or open Prompt starters. The starters only fill the draft and leave existing text intact.
 
-The separation between conversation and progress draws from [Claude Duet’s Android screenshots](https://play.google.com/store/apps/details?id=com.anthropic.aibo): a centered header, side menus, quiet bottom navigation, and a compact composer. Scrollback supplies the true-black base. Nagisumi supplies the restrained surface outlines and quiet chrome. A bridge mark, ivory send button, and serif welcome heading give Kakehashi its own identity.
+Activity shows the latest state for each tool in the current chat. Search by tool name and filter to Running or Failed. This is local UI state, not a scheduler, a new tool integration, or a background session. The design follows [Claude Duet’s Android layout](https://play.google.com/store/apps/details?id=com.anthropic.aibo), Scrollback’s black canvas, and Nagisumi’s quiet chrome.
 
 ## Phone check
 
-1. Launch on a clean install. Check Chat, Activity, Settings and the empty state. Return from Settings after enabling a provider and check that the routing label in the top-left menu updates.
-2. Open the workspace picker, then tap a suggested prompt after connecting a folder. It should fill the draft without sending. Verify keyboard and gesture navigation leave Send and Stop reachable.
-3. Send a benign prompt and check that the response is readable at large font size. Switch to Activity and check the existing tool status rows. Test the existing approval prompt with a disposable workspace: it should bring you to Chat and still require your decision.
-4. Return to Chat. Open the top-right menu and choose Start a new chat with an existing conversation and cancel; verify the conversation is kept. Confirm New and verify that the draft and session Activity reset.
+1. Launch on a clean install. Open Chat, Activity, and the drawer. Verify the drawer closes via Back, its close button, and a tap outside it. Open Gateway settings and return; the drawer routing caption should reflect provider configuration.
+2. Open Prompt starters and pick the outline starter. It should draft text without sending. Pick a workspace starter after granting a disposable folder; check that it appends rather than replacing any draft. Verify the mic and Send/Stop remain visible when typing.
+3. With a configured provider and disposable workspace, trigger a benign tool run. Check the Running filter while the tool is running and use Search tools after it completes. With a benign failed run, check the Failed filter. An existing approval prompt should bring Chat forward and still require a decision.
+4. Open the top-right menu and choose Start a new chat. Cancel and confirm the previous conversation remains; repeat and confirm the conversation and Activity filters reset.

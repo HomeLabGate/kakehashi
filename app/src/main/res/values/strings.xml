@@ -57,7 +57,7 @@
     <string name="activity_failed">✕ %1$s — failed</string>
     <string name="chat_tab">Chat</string>
     <string name="activity_tab">Activity</string>
-    <string name="activity_caption">Follow tool runs from this session.</string>
+    <string name="activity_caption">Latest status per tool in this chat.</string>
     <string name="new_chat_accessibility">Start a new chat</string>
     <string name="new_chat_warning">Starting a new chat clears the current conversation.</string>
     <string name="provider_setup_action">Set up a provider</string>
@@ -66,4 +66,18 @@
     <string name="change_workspace">Change workspace: %1$s</string>
     <string name="workspace_menu">Workspace and routing</string>
     <string name="chat_menu">Chat options</string>
+    <string name="close_drawer">Close navigation</string>
+    <string name="workspace_title">Workspace folder</string>
+    <string name="prompt_starters">Prompt starters</string>
+    <string name="starter_drawer_hint">Put an example into your draft</string>
+    <string name="starter_outline">Help me outline my next steps</string>
+    <string name="starter_needs_workspace">Choose a workspace folder before using this starter.</string>
+    <string name="search_activity">Search tools</string>
+    <string name="activity_filter_all">All</string>
+    <string name="activity_filter_running">Running</string>
+    <string name="activity_filter_failed">Failed</string>
+    <string name="activity_state_running">Running</string>
+    <string name="activity_state_done">Done</string>
+    <string name="activity_state_failed">Failed</string>
+    <string name="activity_no_matches">No tools match this search and filter.</string>
 </resources>

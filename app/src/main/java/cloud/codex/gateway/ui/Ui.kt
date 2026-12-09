@@ -24,7 +24,8 @@ import android.widget.TextView
 internal object Ui {
     val background = Color.BLACK
     val surface = Color.rgb(11, 11, 12)
-    val surfaceHigh = Color.rgb(21, 21, 23)
+    val surfaceHigh = Color.rgb(29, 28, 29)
+    val outgoing = Color.rgb(58, 37, 31)
     val ink = Color.rgb(242, 240, 235)
     val muted = Color.rgb(154, 154, 158)
     val faint = Color.rgb(137, 137, 142)
@@ -99,11 +100,12 @@ internal object Ui {
             stateListAnimator = null
         }
 
-    fun actionBackground(context: Context, color: Int, strokeColor: Int?) = RippleDrawable(
-        ColorStateList.valueOf(if (color == accent) 0x24000000 else 0x26FFFFFF),
-        roundedDp(context, color, 16, strokeColor),
-        roundedDp(context, Color.WHITE, 16),
-    )
+    fun actionBackground(context: Context, color: Int, strokeColor: Int?, radiusDp: Int = 16) =
+        RippleDrawable(
+            ColorStateList.valueOf(if (color == accent) 0x24000000 else 0x26FFFFFF),
+            roundedDp(context, color, radiusDp, strokeColor),
+            roundedDp(context, Color.WHITE, radiusDp),
+        )
 
     fun chip(context: Context, label: String, active: Boolean = false) =
         text(context, label, 12f, if (active) teal else muted, bold = active).apply {
