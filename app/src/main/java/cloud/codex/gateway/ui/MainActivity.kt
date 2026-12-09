@@ -71,7 +71,7 @@ class MainActivity : Activity(), AgentController.Listener {
         }
         val header = Ui.row(this)
         val menu = chromeButton("☰", R.string.workspace_menu)
-        menu.setOnClickListener { openContextMenu(menu) }
+        menu.setOnClickListener { showWorkspaceMenu(menu) }
         header.addView(menu, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         val titles = Ui.column(this).apply { gravity = Gravity.CENTER }
         titles.addView(Ui.text(this, getString(R.string.app_name), 23f).apply {
@@ -193,7 +193,7 @@ class MainActivity : Activity(), AgentController.Listener {
         setPadding(0, 0, 0, 0)
     }
 
-    private fun openContextMenu(anchor: View) {
+    private fun showWorkspaceMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             val workspaceText = if (agent.workspaceConnected()) {
                 getString(R.string.change_workspace, agent.workspaceLabel())
