@@ -3,14 +3,22 @@ package cloud.codex.gateway.ui
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.speech.RecognizerIntent
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.ImageButton
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -31,12 +39,25 @@ class MainActivity : Activity(), AgentController.Listener {
     private lateinit var input: EditText
     private lateinit var send: android.widget.Button
     private lateinit var status: TextView
-    private lateinit var chips: LinearLayout
+    private lateinit var chatTab: ImageButton
+    private lateinit var activityTab: ImageButton
+    private lateinit var screen: FrameLayout
+    private lateinit var content: LinearLayout
+    private var drawer: FrameLayout? = null
+    private var drawerBack: Any? = null
+    private lateinit var menuButton: ImageButton
+    private lateinit var workspace: Button
+    private var routeCaption = ""
+    private lateinit var composer: LinearLayout
     private var emptyState: View? = null
     private val runningTools = mutableMapOf<String, TextView>()
     private lateinit var tasksScroller: ScrollView
     private lateinit var tasksList: LinearLayout
-    private val activityRows = mutableMapOf<String, TextView>()
+    private lateinit var activitySearch: EditText
+    private lateinit var filterRow: LinearLayout
+    private lateinit var runRows: LinearLayout
+    private val toolRuns = mutableMapOf<String, ToolRun>()
+    private var runFilter = ToolRunFilter.ALL
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,71 +74,91 @@ class MainActivity : Activity(), AgentController.Listener {
             }
         }
         if (agent.transcript().isEmpty()) showEmptyState()
-        refreshChips()
+        refreshContext()
     }
 
     private fun buildUi() {
         val root = Ui.column(this).apply {
-            setPadding(Ui.dp(this, 20), Ui.dp(this, 14), Ui.dp(this, 20), Ui.dp(this, 12))
+            setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10))
         }
         val header = Ui.row(this)
-        val titles = Ui.column(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        menuButton = iconButton(R.drawable.ic_chat_menu, R.string.workspace_menu)
+        menuButton.setOnClickListener { showWorkspaceDrawer() }
+        header.addView(menuButton, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        val titles = Ui.column(this).apply { gravity = Gravity.CENTER }
+        titles.addView(Ui.text(this, getString(R.string.app_name), 23f).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.create("serif", Typeface.NORMAL)
+        })
+        status = Ui.text(this, getString(R.string.tagline), 12f, Ui.muted).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        titles.addView(Ui.text(this, getString(R.string.app_name), 28f, bold = true))
-        status = Ui.text(this, getString(R.string.tagline), 13f, Ui.muted)
-        titles.addView(status)
-        header.addView(titles)
-        header.addView(Ui.button(this, getString(R.string.tasks)).apply {
-            setOnClickListener { toggleTasks() }
-        })
-        header.addView(Ui.button(this, getString(R.string.new_chat)).apply {
-            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                leftMargin = Ui.dp(this@MainActivity, 8)
+        titles.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        header.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val more = iconButton(R.drawable.ic_chat_more, R.string.chat_menu)
+        more.setOnClickListener {
+            PopupMenu(this, more).apply {
+                this.menu.add(getString(R.string.new_chat_accessibility)).setOnMenuItemClickListener {
+                    confirmNewConversation()
+                    true
+                }
+                this.menu.add(getString(R.string.settings)).setOnMenuItemClickListener {
+                    openSettings()
+                    true
+                }
+                show()
             }
-            setOnClickListener { newConversation() }
-        })
-        header.addView(Ui.button(this, getString(R.string.settings)).apply {
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-            }
-            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                leftMargin = Ui.dp(this@MainActivity, 8)
-            }
-        })
+        }
+        header.addView(more, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         root.addView(header)
 
-        chips = Ui.column(this).apply {
-            setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4))
+        val switcher = Ui.row(this).apply {
+            background = Ui.roundedDp(this@MainActivity, Ui.surface, 32, Ui.line)
+            val inset = Ui.dp(this, 4)
+            setPadding(inset, inset, inset, inset)
         }
-        root.addView(chips, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
+        chatTab = iconButton(R.drawable.ic_chat_bubble, R.string.chat_tab).apply {
+            setOnClickListener { selectPane(showActivity = false) }
+        }
+        activityTab = iconButton(R.drawable.ic_chat_activity, R.string.activity_tab).apply {
+            setOnClickListener { selectPane(showActivity = true) }
+        }
+        switcher.addView(chatTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        switcher.addView(activityTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         scroller = ScrollView(this).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         }
         messages = Ui.column(this).apply {
-            setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14))
+            setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 12))
         }
         scroller.addView(messages)
         root.addView(scroller)
         tasksList = Ui.column(this).apply {
-            setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14))
-            addView(Ui.text(this@MainActivity, getString(R.string.tasks_empty), 14f, Ui.muted))
+            setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 12))
         }
         tasksScroller = ScrollView(this).apply {
             isFillViewport = true
-            visibility = View.GONE
+            isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
             addView(tasksList)
         }
         root.addView(tasksScroller)
+        resetActivity()
 
-        val composer = Ui.row(this).apply {
-            background = Ui.roundedDp(this@MainActivity, Ui.surface, 24, Ui.line)
-            setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6))
+        composer = Ui.row(this).apply {
+            background = Ui.roundedDp(this@MainActivity, Ui.surfaceHigh, 24, Ui.line)
+            setPadding(Ui.dp(this, 5), Ui.dp(this, 4), Ui.dp(this, 5), Ui.dp(this, 4))
             gravity = Gravity.BOTTOM
         }
+        workspace = chromeButton("+", R.string.choose_workspace).apply {
+            setOnClickListener { chooseWorkspace() }
+        }
+        composer.addView(workspace, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         input = EditText(this).apply {
             hint = getString(R.string.composer_hint)
             inputType = InputType.TYPE_CLASS_TEXT or
@@ -125,85 +166,326 @@ class MainActivity : Activity(), AgentController.Listener {
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             minLines = 1
             maxLines = 5
+            minimumHeight = Ui.dp(this, 48)
             textSize = 16f
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setTextColor(Ui.ink)
-            setHintTextColor(Ui.faint)
+            setHintTextColor(Ui.muted)
             background = null
-            setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10))
-            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            setPadding(Ui.dp(this, 8), Ui.dp(this, 9), Ui.dp(this, 8), Ui.dp(this, 9))
         }
-        composer.addView(input)
+        composer.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        composer.addView(iconButton(R.drawable.ic_chat_mic, R.string.voice).apply {
+            setOnClickListener { startVoiceInput() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         send = Ui.button(this, getString(R.string.send), primary = true).apply {
             setOnClickListener {
                 if (agent.isBusy()) agent.requestStop() else sendMessage()
             }
         }
-        composer.addView(Ui.button(this, getString(R.string.voice)).apply {
-            setOnClickListener { startVoiceInput() }
-        })
-        composer.addView(send)
+        composer.addView(send, actionParams())
         root.addView(composer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        setContentView(root)
-        Ui.applyInsets(this, root)
+        root.addView(switcher, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = Ui.dp(this@MainActivity, 10)
+        })
+        selectPane(showActivity = false)
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        content = root
+        screen = FrameLayout(this).apply {
+            addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        setContentView(screen)
+        Ui.applyInsets(this, screen) { keyboardVisible ->
+            switcher.visibility = if (keyboardVisible) View.GONE else View.VISIBLE
+        }
     }
 
-    private fun channelRow(label: String, active: Boolean, action: () -> Unit): View {
-        val row = Ui.row(this).apply {
-            background = Ui.roundedDp(this@MainActivity, Ui.surface, 14, Ui.line)
-            setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9))
-            setOnClickListener { action() }
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(this@MainActivity, 6)
+    private fun chromeButton(glyph: String, label: Int) = Ui.button(this, glyph).apply {
+        contentDescription = getString(label)
+        tooltipText = getString(label)
+        textSize = 21f
+        gravity = Gravity.CENTER
+        setPadding(0, 0, 0, 0)
+    }
+
+    private fun iconButton(icon: Int, label: Int) = ImageButton(this).apply {
+        background = Ui.actionBackground(this@MainActivity, Ui.surface, Ui.line, radiusDp = 24)
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(Ui.ink)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val p = Ui.dp(this, 12)
+        setPadding(p, p, p, p)
+        minimumHeight = Ui.dp(this, 48)
+        setContentDescription(getString(label))
+        tooltipText = getString(label)
+        isFocusable = true
+    }
+
+    private fun showWorkspaceDrawer() {
+        if (drawer != null) return
+        currentFocus?.let { focused ->
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(focused.windowToken, 0)
+        }
+        content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val overlay = FrameLayout(this)
+        val scrim = View(this).apply {
+            setBackgroundColor(0x8C000000.toInt())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { closeDrawer() }
+        }
+        overlay.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val panel = Ui.column(this).apply {
+            setBackgroundColor(Ui.surface)
+            isClickable = true
+            setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 20))
+        }
+        val heading = Ui.row(this)
+        heading.addView(
+            Ui.text(this, getString(R.string.app_name), 23f, bold = true),
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
+        )
+        val close = iconButton(R.drawable.ic_chat_close, R.string.close_drawer)
+        close.setOnClickListener { closeDrawer() }
+        heading.addView(close, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        panel.addView(heading)
+        val list = Ui.column(this)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Ui.surface)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isClickable = true
+            addView(list, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        fun item(title: Int, subtitle: String? = null, action: () -> Unit) {
+            val card = Ui.column(this).apply {
+                background = Ui.actionBackground(this@MainActivity, Ui.surfaceHigh, Ui.line)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                isFocusable = true
+                minimumHeight = Ui.dp(this, 48)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10))
+                val titleText = getString(title)
+                contentDescription = listOfNotNull(titleText, subtitle).joinToString(". ")
+                addView(Ui.text(this@MainActivity, titleText, 15f, bold = true).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                if (subtitle != null) addView(Ui.text(this@MainActivity, subtitle, 13f, Ui.muted).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                setOnClickListener {
+                    closeDrawer()
+                    action()
+                }
+            }
+            list.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = Ui.dp(this@MainActivity, 8)
+            })
+        }
+        item(R.string.chat_tab) { selectPane(showActivity = false) }
+        item(R.string.activity_tab) { selectPane(showActivity = true) }
+        item(R.string.prompt_starters, getString(R.string.starter_drawer_hint)) { showPromptStarters() }
+        item(R.string.workspace_title, if (agent.workspaceConnected()) {
+            agent.workspaceLabel()
+        } else getString(R.string.workspace_none)) { chooseWorkspace() }
+        item(R.string.gateway_settings, routeCaption) { openSettings() }
+        panel.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val available = screen.width - screen.paddingLeft - screen.paddingRight
+        val width = (available * 0.87f).toInt().coerceIn(1, Ui.dp(this, 350))
+        overlay.addView(panel, FrameLayout.LayoutParams(width, MATCH_PARENT, Gravity.START))
+        screen.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        drawer = overlay
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val callback = android.window.OnBackInvokedCallback { closeDrawer() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback,
+            )
+            drawerBack = callback
+        }
+        close.requestFocus()
+    }
+
+    private fun closeDrawer(restoreFocus: Boolean = true) {
+        val overlay = drawer ?: return
+        screen.removeView(overlay)
+        drawer = null
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            (drawerBack as? android.window.OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
             }
         }
-        row.addView(Ui.text(this, "●", 12f, if (active) Ui.teal else Ui.faint))
-        row.addView(
-            Ui.text(this, label, 14f, if (active) Ui.ink else Ui.muted, bold = active)
-                .apply { setPadding(Ui.dp(this, 10), 0, 0, 0) },
-        )
-        return row
+        drawerBack = null
+        content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (restoreFocus) menuButton.requestFocus()
     }
 
-    private fun refreshChips() {
-        if (!::chips.isInitialized || !::agent.isInitialized) return
-        chips.removeAllViews()
+    @Deprecated("Used for Back on Android 8 through 12L")
+    override fun onBackPressed() {
+        if (drawer != null) closeDrawer() else super.onBackPressed()
+    }
+
+    private fun showPromptStarters() {
+        val labels = intArrayOf(R.string.suggest_list, R.string.suggest_summarize, R.string.starter_outline)
+        val prompts = labels.map { getString(it) }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.prompt_starters)
+            .setItems(prompts) { _, which ->
+                if (which in 0..1 && !agent.workspaceConnected()) {
+                    Toast.makeText(this, R.string.starter_needs_workspace, Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
+                selectPane(showActivity = false)
+                val current = input.text.toString()
+                input.setText(if (current.isBlank()) prompts[which] else "$current\n\n${prompts[which]}")
+                input.setSelection(input.length())
+                input.requestFocus()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun actionParams() = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+        marginStart = Ui.dp(this@MainActivity, 6)
+    }
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    private fun selectPane(showActivity: Boolean) {
+        val previousField = if (showActivity) input else activitySearch
+        if (previousField.hasFocus()) {
+            previousField.clearFocus()
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(previousField.windowToken, 0)
+        }
+        tasksScroller.visibility = if (showActivity) View.VISIBLE else View.GONE
+        scroller.visibility = if (showActivity) View.GONE else View.VISIBLE
+        composer.visibility = if (showActivity) View.GONE else View.VISIBLE
+        setTab(chatTab, selected = !showActivity)
+        setTab(activityTab, selected = showActivity)
+    }
+
+    private fun setTab(tab: ImageButton, selected: Boolean) {
+        tab.isSelected = selected
+        tab.imageTintList = ColorStateList.valueOf(if (selected) Ui.ink else Ui.muted)
+        tab.background = Ui.actionBackground(
+            this, if (selected) Ui.surfaceHigh else Ui.surface,
+            if (selected) Ui.muted else null, radiusDp = 27,
+        )
+    }
+
+    private fun refreshContext() {
+        if (!::agent.isInitialized) return
         val settings = ProviderStore(this).getSettings()
         val provider = settings.providers.firstOrNull { it.enabled }
-        chips.addView(channelRow(getString(R.string.chat_channel), active = true) {
-            tasksScroller.visibility = View.GONE
-            scroller.visibility = View.VISIBLE
-        })
-        chips.addView(
-            channelRow(
-                getString(
-                    R.string.workspace_channel,
-                    if (agent.workspaceConnected()) {
-                        agent.workspaceLabel()
-                    } else {
-                        getString(R.string.choose_workspace)
-                    },
-                ),
-                active = agent.workspaceConnected(),
-            ) { chooseWorkspace() },
-        )
-        chips.addView(
-            channelRow(
-                getString(
-                    R.string.provider_channel,
-                    provider?.let { "${it.name} · ${it.model}" }
-                        ?: getString(R.string.provider_none),
-                ),
-                active = provider != null,
-            ) {
-                startActivity(Intent(this, SettingsActivity::class.java))
-            },
-        )
+        routeCaption = when {
+            provider == null -> getString(R.string.provider_setup_action)
+            settings.strategy == cloud.codex.gateway.data.RouteStrategy.ROUND_ROBIN ->
+                getString(R.string.provider_round_robin)
+            else -> getString(R.string.provider_first_in_route, provider.name)
+        }
+        val connected = agent.workspaceConnected()
+        workspace.contentDescription = if (connected) {
+            getString(R.string.change_workspace, agent.workspaceLabel())
+        } else {
+            getString(R.string.choose_workspace)
+        }
+        workspace.tooltipText = workspace.contentDescription
     }
 
-    private fun toggleTasks() {
-        val showTasks = tasksScroller.visibility != View.VISIBLE
-        tasksScroller.visibility = if (showTasks) View.VISIBLE else View.GONE
-        scroller.visibility = if (showTasks) View.GONE else View.VISIBLE
+    private fun resetActivity() {
+        runFilter = ToolRunFilter.ALL
+        tasksList.removeAllViews()
+        tasksList.addView(Ui.text(this, getString(R.string.activity_tab), 28f).apply {
+            typeface = Typeface.create("serif", Typeface.NORMAL)
+            if (android.os.Build.VERSION.SDK_INT >= 28) setAccessibilityHeading(true)
+        })
+        tasksList.addView(Ui.text(this, getString(R.string.activity_caption), 14f, Ui.muted).apply {
+            setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 14))
+        })
+        activitySearch = Ui.input(this, getString(R.string.search_activity)).apply {
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (::runRows.isInitialized) renderActivityRows()
+                }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+        }
+        tasksList.addView(activitySearch, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        filterRow = Ui.row(this)
+        tasksList.addView(filterRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = Ui.dp(this@MainActivity, 8)
+            bottomMargin = Ui.dp(this@MainActivity, 10)
+        })
+        runRows = Ui.column(this)
+        tasksList.addView(runRows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        renderActivityFilters()
+        renderActivityRows()
+    }
+
+    private fun renderActivityFilters() {
+        filterRow.removeAllViews()
+        val filters = listOf(
+            ToolRunFilter.ALL to R.string.activity_filter_all,
+            ToolRunFilter.RUNNING to R.string.activity_filter_running,
+            ToolRunFilter.FAILED to R.string.activity_filter_failed,
+        )
+        filters.forEachIndexed { i, (filter, label) ->
+            filterRow.addView(Ui.button(this, getString(label), primary = runFilter == filter).apply {
+                isSelected = runFilter == filter
+                setOnClickListener {
+                    runFilter = filter
+                    renderActivityFilters()
+                    filterRow.getChildAt(i).requestFocus()
+                    renderActivityRows()
+                }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                if (i != 0) marginStart = Ui.dp(this@MainActivity, 6)
+            })
+        }
+    }
+
+    private fun renderActivityRows() {
+        runRows.removeAllViews()
+        val runs = visibleToolRuns(toolRuns.values, activitySearch.text.toString(), runFilter)
+        if (runs.isEmpty()) {
+            val empty = if (toolRuns.isEmpty()) R.string.tasks_empty else R.string.activity_no_matches
+            runRows.addView(Ui.text(this, getString(empty), 14f, Ui.muted).apply {
+                setPadding(Ui.dp(this, 4), Ui.dp(this, 10), 0, 0)
+            })
+            return
+        }
+        for (run in runs) {
+            val (label, color) = when (run.state) {
+                ToolRunState.RUNNING -> R.string.activity_state_running to Ui.teal
+                ToolRunState.DONE -> R.string.activity_state_done to Ui.muted
+                ToolRunState.FAILED -> R.string.activity_state_failed to Ui.danger
+            }
+            val row = Ui.card(this).apply {
+                addView(Ui.text(this@MainActivity, run.name, 15f, bold = true))
+                addView(Ui.text(this@MainActivity, getString(label), 13f, color))
+            }
+            runRows.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(this@MainActivity, 6)
+            })
+        }
+    }
+
+    private fun confirmNewConversation() {
+        if (agent.isBusy()) return
+        if (agent.transcript().isEmpty()) {
+            newConversation()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.new_chat_accessibility)
+            .setMessage(R.string.new_chat_warning)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.new_chat) { _, _ -> newConversation() }
+            .show()
     }
 
     private fun startVoiceInput() {
@@ -223,64 +505,42 @@ class MainActivity : Activity(), AgentController.Listener {
     private fun showEmptyState() {
         val settings = ProviderStore(this).getSettings()
         val hasProvider = settings.providers.any { it.enabled }
-        val card = Ui.card(this)
-        card.addView(Ui.text(this, getString(R.string.empty_title), 20f, bold = true))
-        card.addView(
-            Ui.text(this, getString(R.string.empty_body), 14f, Ui.muted).apply {
-                setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14))
-            },
-        )
-        card.addView(
-            Ui.text(
-                this,
-                getString(
-                    if (hasProvider) {
-                        R.string.setup_provider_done
-                    } else {
-                        R.string.setup_provider_todo
-                    },
-                ),
-                14f,
-                if (hasProvider) Ui.teal else Ui.muted,
-            ),
-        )
-        val workspaceDone = ::agent.isInitialized && agent.workspaceConnected()
-        card.addView(
-            Ui.text(
-                this,
-                getString(
-                    if (workspaceDone) {
-                        R.string.setup_workspace_done
-                    } else {
-                        R.string.setup_workspace_todo
-                    },
-                ),
-                14f,
-                if (workspaceDone) Ui.teal else Ui.muted,
-            ).apply { setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16)) },
-        )
-        listOf(
-            R.string.suggest_list,
-            R.string.suggest_summarize,
-            R.string.suggest_note,
-        ).forEach { res ->
-            card.addView(
-                Ui.button(this, getString(res)).apply {
+        val panel = Ui.column(this).apply {
+            setPadding(Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 8))
+        }
+        panel.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_bridge_mark)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)))
+        panel.addView(Ui.text(this, getString(R.string.empty_title), 33f).apply {
+            typeface = Typeface.create("serif", Typeface.NORMAL)
+            setPadding(0, Ui.dp(this, 10), 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) setAccessibilityHeading(true)
+        })
+        panel.addView(Ui.text(this, getString(R.string.empty_body), 15f, Ui.muted).apply {
+            setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16))
+        })
+        if (!hasProvider) {
+            panel.addView(Ui.button(this, getString(R.string.provider_setup_action)).apply {
+                setOnClickListener { openSettings() }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        } else if (agent.workspaceConnected()) {
+            val examples = listOf(R.string.suggest_list, R.string.suggest_summarize)
+            examples.forEach { label ->
+                panel.addView(Ui.button(this, getString(label)).apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     setOnClickListener {
-                        input.setText(getString(res))
-                        sendMessage()
+                        input.setText(getString(label))
+                        input.setSelection(input.length())
+                        input.requestFocus()
                     }
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-                        .apply { bottomMargin = Ui.dp(this@MainActivity, 8) }
-                },
-            )
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    bottomMargin = Ui.dp(this@MainActivity, 8)
+                })
+            }
         }
-        emptyState = card
-        messages.addView(
-            card,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
+        emptyState = panel
+        messages.addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private fun sendMessage() {
@@ -322,7 +582,7 @@ class MainActivity : Activity(), AgentController.Listener {
                     )
                 }
                 WorkspaceTools(this).setWorkspace(uri)
-                refreshChips()
+                refreshContext()
                 if (agent.transcript().isEmpty()) {
                     messages.removeAllViews()
                     showEmptyState()
@@ -341,10 +601,12 @@ class MainActivity : Activity(), AgentController.Listener {
         agent.newConversation()
         messages.removeAllViews()
         runningTools.clear()
-        activityRows.clear()
-        tasksList.removeAllViews()
+        toolRuns.clear()
+        resetActivity()
+        selectPane(showActivity = false)
+        input.text.clear()
         showEmptyState()
-        refreshChips()
+        refreshContext()
     }
 
     override fun onMessage(message: GatewayMessage, providerId: String) =
@@ -357,15 +619,12 @@ class MainActivity : Activity(), AgentController.Listener {
         val bubble = Ui.column(this).apply {
             background = Ui.roundedDp(
                 this@MainActivity,
-                when {
-                    isUser -> Ui.accent
-                    isError -> Ui.surfaceHigh
-                    else -> Ui.surface
-                },
-                20,
-                if (isError) Ui.danger else Ui.line,
+                if (isUser) Ui.outgoing else Ui.surfaceHigh,
+                21,
+                if (isError) Ui.danger else null,
             )
-            setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11))
+            val horizontal = Ui.dp(this, 14)
+            setPadding(horizontal, Ui.dp(this, 10), horizontal, Ui.dp(this, 10))
         }
         if (!isUser) {
             bubble.addView(
@@ -377,7 +636,7 @@ class MainActivity : Activity(), AgentController.Listener {
                         else -> getString(R.string.assistant)
                     },
                     11f,
-                    if (isError) Ui.danger else Ui.teal,
+                    if (isError) Ui.danger else Ui.muted,
                     bold = true,
                 ),
             )
@@ -386,8 +645,8 @@ class MainActivity : Activity(), AgentController.Listener {
             Ui.text(
                 this,
                 message.content,
-                15f,
-                if (isUser) Ui.onAccent else Ui.ink,
+                16f,
+                Ui.ink,
             ).apply {
                 setTextIsSelectable(true)
                 if (!isUser) setPadding(0, Ui.dp(this, 4), 0, 0)
@@ -398,11 +657,11 @@ class MainActivity : Activity(), AgentController.Listener {
         }
         row.addView(
             bubble,
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                // Cap bubble width at roughly 85% of the screen.
-                width = (resources.displayMetrics.widthPixels * 0.82f).toInt()
-                    .coerceAtMost(Ui.dp(this@MainActivity, 560))
-            },
+            LinearLayout.LayoutParams(if (isUser) WRAP_CONTENT else MATCH_PARENT, WRAP_CONTENT)
+                .apply {
+                    if (isUser) marginStart = Ui.dp(this@MainActivity, 48)
+                    else marginEnd = Ui.dp(this@MainActivity, 36)
+                },
         )
         messages.addView(
             row,
@@ -417,6 +676,8 @@ class MainActivity : Activity(), AgentController.Listener {
         val latch = CountDownLatch(1)
         val approved = AtomicBoolean(false)
         runOnUiThread {
+            closeDrawer(restoreFocus = false)
+            selectPane(showActivity = false)
             val card = Ui.card(this)
             card.addView(
                 Ui.text(
@@ -470,25 +731,14 @@ class MainActivity : Activity(), AgentController.Listener {
         return approved.get()
     }
 
-    private fun recordActivity(name: String, statusRes: Int, color: Int) {
-        if (tasksList.childCount == 1 && activityRows.isEmpty()) {
-            tasksList.removeAllViews()
-        }
-        val row = activityRows[name] ?: Ui.text(this, "", 14f, color).apply {
-            background = Ui.roundedDp(this@MainActivity, Ui.surface, 14, Ui.line)
-            setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10))
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(this@MainActivity, 8)
-            }
-            tasksList.addView(this)
-            activityRows[name] = this
-        }
-        row.text = getString(statusRes, name)
-        row.setTextColor(color)
+    private fun recordActivity(name: String, state: ToolRunState) {
+        toolRuns.remove(name)
+        toolRuns[name] = ToolRun(name, state)
+        renderActivityRows()
     }
 
     override fun onToolStarted(name: String, arguments: String) {
-        recordActivity(name, R.string.activity_running, Ui.teal)
+        recordActivity(name, ToolRunState.RUNNING)
         val label = addToolCard(
             getString(R.string.tool_running, name),
             arguments,
@@ -501,11 +751,7 @@ class MainActivity : Activity(), AgentController.Listener {
         val failed = runCatching {
             JSONObject(result).optBoolean("success", true).not()
         }.getOrDefault(false)
-        recordActivity(
-            name,
-            if (failed) R.string.activity_failed else R.string.activity_done,
-            if (failed) Ui.danger else Ui.teal,
-        )
+        recordActivity(name, if (failed) ToolRunState.FAILED else ToolRunState.DONE)
         val existing = runningTools.remove(name)
         if (existing != null) {
             existing.text = getString(
@@ -575,12 +821,12 @@ class MainActivity : Activity(), AgentController.Listener {
     }
 
     private fun scrollToBottom() {
-        scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+        scroller.post { scroller.scrollTo(0, messages.height) }
     }
 
     override fun onBusyChanged(busy: Boolean) {
         send.text = getString(if (busy) R.string.stop else R.string.send)
-        if (!busy) refreshChips()
+        if (!busy) refreshContext()
     }
 
     override fun onStatus(status: String) {
@@ -589,10 +835,15 @@ class MainActivity : Activity(), AgentController.Listener {
 
     override fun onResume() {
         super.onResume()
-        refreshChips()
+        refreshContext()
+        if (::agent.isInitialized && agent.transcript().isEmpty() && emptyState != null) {
+            emptyState?.let { messages.removeView(it) }
+            showEmptyState()
+        }
     }
 
     override fun onDestroy() {
+        closeDrawer(restoreFocus = false)
         if (::agent.isInitialized) agent.shutdown()
         super.onDestroy()
     }

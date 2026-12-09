@@ -2,9 +2,11 @@ package cloud.codex.gateway.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -22,11 +24,12 @@ import android.widget.TextView
 internal object Ui {
     val background = Color.BLACK
     val surface = Color.rgb(11, 11, 12)
-    val surfaceHigh = Color.rgb(21, 21, 23)
-    val ink = Color.rgb(242, 242, 242)
+    val surfaceHigh = Color.rgb(29, 28, 29)
+    val outgoing = Color.rgb(58, 37, 31)
+    val ink = Color.rgb(242, 240, 235)
     val muted = Color.rgb(154, 154, 158)
-    val faint = Color.rgb(92, 92, 97)
-    val accent = Color.rgb(231, 233, 234)
+    val faint = Color.rgb(137, 137, 142)
+    val accent = Color.rgb(232, 225, 212)
     val onAccent = Color.BLACK
     val teal = Color.rgb(45, 212, 191)
     val danger = Color.rgb(255, 69, 58)
@@ -86,16 +89,23 @@ internal object Ui {
             isAllCaps = false
             textSize = 14f
             setTextColor(if (primary) onAccent else ink)
-            background = roundedDp(
+            background = actionBackground(
                 context,
                 if (primary) accent else surfaceHigh,
-                999,
                 if (primary) accent else line,
             )
-            minHeight = dp(this, 44)
-            setPadding(dp(this, 16), 0, dp(this, 16), 0)
+            minHeight = dp(this, 48)
+            minimumWidth = dp(this, 48)
+            setPadding(dp(this, 12), 0, dp(this, 12), 0)
             stateListAnimator = null
         }
+
+    fun actionBackground(context: Context, color: Int, strokeColor: Int?, radiusDp: Int = 16) =
+        RippleDrawable(
+            ColorStateList.valueOf(if (color == accent) 0x24000000 else 0x26FFFFFF),
+            roundedDp(context, color, radiusDp, strokeColor),
+            roundedDp(context, Color.WHITE, radiusDp),
+        )
 
     fun chip(context: Context, label: String, active: Boolean = false) =
         text(context, label, 12f, if (active) teal else muted, bold = active).apply {
@@ -128,8 +138,8 @@ internal object Ui {
         setPadding(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14))
     }
 
-    /** Edge-to-edge with system-bar insets added to the root padding. */
-    fun applyInsets(activity: Activity, root: View) {
+    /** Keep controls clear of system bars, display cutouts and the keyboard. */
+    fun applyInsets(activity: Activity, root: View, onKeyboard: ((Boolean) -> Unit)? = null) {
         root.setBackgroundColor(background)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             activity.window.setDecorFitsSystemWindows(false)
@@ -140,7 +150,10 @@ internal object Ui {
         val baseBottom = root.paddingBottom
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                insets.getInsets(WindowInsets.Type.systemBars())
+                onKeyboard?.invoke(insets.isVisible(WindowInsets.Type.ime()))
+                insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
+                )
             } else {
                 @Suppress("DEPRECATION")
                 android.graphics.Insets.of(
