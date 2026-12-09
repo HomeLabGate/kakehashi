@@ -1,8 +1,6 @@
-# Codex Cloud — Android AI gateway
+# Kakehashi: Android AI gateway
 
 A lightweight native Android agent harness with multi-provider chat, OpenAI/Anthropic-compatible APIs, failover routing, rate limits, an optional HTTP proxy, and tools scoped to a user-selected workspace folder.
-
-The repository also contains the original [Obsidian wiki](wiki/index.md).
 
 ## Features
 
@@ -16,12 +14,11 @@ The repository also contains the original [Obsidian wiki](wiki/index.md).
 
 ## Build the APK
 
-Requirements: JDK 17, Android SDK Platform 35, Android SDK Build-Tools 35.0.0, and Git. Android Studio Hedgehog or newer is the easiest way to install these.
+Requirements: JDK 17, Android SDK Platform 37, and Git. The build uses the same Gradle (9.9.1) and Android Gradle Plugin (9.5.1) versions as Nagisumi, so a machine that builds Nagisumi needs no new downloads.
 
 ```bash
-git clone https://github.com/PouryaFA81/codex-cloud.git
-cd codex-cloud
-git switch kimi/android-ai-gateway
+git clone https://github.com/PouryaFA81/kakehashi.git
+cd kakehashi
 ./gradlew testDebugUnitTest assembleDebug
 ```
 

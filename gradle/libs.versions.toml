@@ -1,0 +1,13 @@
+# Same versions as Nagisumi's main branch, so a laptop that builds Nagisumi
+# already has every download it needs.
+[versions]
+agp = "9.5.1"
+junit = "4.13.2"
+orgJson = "20260814"
+
+[libraries]
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

@@ -84,7 +84,7 @@ class WorkspaceTools(private val context: Context) {
         val parent = if (parts.size == 1) root() else resolve(parts.dropLast(1).joinToString("/"), true)
         if (!isDirectory(parent)) throw IllegalArgumentException("Parent is not a directory")
         var file = findChild(parent, parts.last())
-        if (file == null) file = DocumentsContract.createDocument(resolver, parent, "text/plain", parts.last())
+        if (file == null) file = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", parts.last())
             ?: throw IllegalStateException("Could not create file")
         if (isDirectory(file)) throw IllegalArgumentException("Cannot write to a directory")
         resolver.openOutputStream(file, if (append) "wa" else "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) }
