@@ -10,6 +10,17 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.CodexCloud">
+        <activity android:name=".ui.PairingActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="app.nagisumi.kakehashi.action.PAIR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service android:name=".integration.IntegrationService" android:exported="true">
+            <intent-filter>
+                <action android:name="app.nagisumi.kakehashi.action.INTEGRATION" />
+            </intent-filter>
+        </service>
         <activity android:name=".ui.ProviderEditActivity" android:exported="false" />
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.MainActivity" android:exported="true">
