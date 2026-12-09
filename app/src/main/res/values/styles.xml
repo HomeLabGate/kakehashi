@@ -1,10 +1,13 @@
 <resources>
-    <style name="Theme.CodexCloud" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Kakehashi" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#0F766E</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F7F6F2</item>
-        <item name="android:navigationBarColor">#F7F6F2</item>
-        <item name="android:windowBackground">#F7F6F2</item>
+        <item name="android:colorAccent">#E7E9EA</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:textColorPrimary">#F2F2F2</item>
+        <item name="android:textColorSecondary">#9A9A9E</item>
+        <item name="android:colorBackground">#000000</item>
     </style>
 </resources>
