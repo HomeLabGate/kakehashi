@@ -33,4 +33,31 @@ class OpenAiCodecTest {
         assertEquals("list_files", reply.message.toolCalls.single().name)
         assertEquals("test", reply.providerId)
     }
+
+    @Test fun `parse handles blank id object arguments and legacy function call`() {
+        val call = JSONObject().put("type", "function")
+            .put("function", JSONObject().put("name", "list_files")
+                .put("arguments", JSONObject().put("path", "")))
+        val message = JSONObject().put("role", "assistant")
+            .put("content", JSONObject.NULL)
+            .put("tool_calls", JSONArray().put(call))
+        val raw = JSONObject().put("choices", JSONArray().put(JSONObject().put("message", message)))
+        val reply = OpenAiCodec.parse("test", raw)
+        assertEquals("call_0_list_files", reply.message.toolCalls.single().id)
+        assertTrue(reply.message.toolCalls.single().argumentsJson.contains("path"))
+
+        val legacy = JSONObject().put("choices", JSONArray().put(JSONObject().put("message",
+            JSONObject().put("function_call",
+                JSONObject().put("name", "read_file").put("arguments", "{\"path\":\"a\"}")))))
+        assertEquals("read_file", OpenAiCodec.parse("test", legacy).message.toolCalls.single().name)
+    }
+
+    @Test fun `request encodes blank assistant content with tool calls as null`() {
+        val messages = listOf(GatewayMessage("assistant",
+            toolCalls = listOf(ToolCall("a", "list_files", "{}"))))
+        val wire = OpenAiCodec.request(provider, messages, emptyList())
+            .getJSONArray("messages").getJSONObject(0)
+        assertTrue(wire.isNull("content"))
+        assertEquals("a", wire.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+    }
 }
