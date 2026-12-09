@@ -20,6 +20,9 @@ object KakehashiContract {
     /** Bundle key holding the JSON payload string. */
     const val KEY_PAYLOAD = "payload"
 
+    /** Pairing intent extra: requested capability wire names (StringArrayList). */
+    const val EXTRA_CAPABILITIES = "cloud.codex.gateway.extra.CAPABILITIES"
+
     const val MAX_CHAT_INPUT_CHARS = 32_000
     const val MAX_REWRITE_INPUT_CHARS = 8_000
     const val MAX_IN_FLIGHT_PER_CALLER = 1
@@ -54,6 +57,9 @@ enum class IntegrationError(val wireName: String) {
     PROVIDER_ERROR("PROVIDER_ERROR"),
     TIMEOUT("TIMEOUT"),
     CANCELLED("CANCELLED"),
+
+    /** Capability is granted but not wired to a provider yet (Phase 1a). */
+    NOT_IMPLEMENTED("NOT_IMPLEMENTED"),
 }
 
 /** Rewrite styles, named to match Nagisumi's RewriteStyle enum. */
