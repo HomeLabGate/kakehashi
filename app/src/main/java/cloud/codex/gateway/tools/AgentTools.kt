@@ -9,7 +9,9 @@ class AgentTools(context: Context) {
     val workspace = WorkspaceTools(context)
     private val web = WebFetchTool()
 
-    fun definitions(): List<ToolDefinition> = workspace.definitions() + web.definition()
+    fun definitions(): List<ToolDefinition> =
+        (if (workspace.isConnected()) workspace.definitions() else emptyList()) +
+            listOf(web.definition())
 
     fun execute(name: String, arguments: String, proxy: ProxyConfig): String {
         val args = try {

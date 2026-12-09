@@ -34,4 +34,13 @@ class AnthropicCodecTest {
         assertEquals("Hello", reply.message.content)
         assertEquals("web_fetch", reply.message.toolCalls.single().name)
     }
+
+    @Test fun `parse handles blank id and string input`() {
+        val raw = JSONObject().put("content", JSONArray()
+            .put(JSONObject().put("type", "tool_use").put("name", "list_files")
+                .put("input", "{\"path\":\"\"}")))
+        val reply = AnthropicCodec.parse("claude", raw)
+        assertEquals("call_0_list_files", reply.message.toolCalls.single().id)
+        assertEquals("{\"path\":\"\"}", reply.message.toolCalls.single().argumentsJson)
+    }
 }

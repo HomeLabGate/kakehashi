@@ -146,6 +146,10 @@ class MainActivity : Activity(), AgentController.Listener {
         addCard(title, message.content, color)
     }
 
+    override fun onToolStarted(name: String, arguments: String) {
+        addCard("Running tool · $name", arguments.take(700), Color.rgb(245, 247, 245))
+    }
+
     override fun onToolActivity(name: String, arguments: String, result: String) {
         val details = "Arguments: ${arguments.take(700)}\n\nResult: ${result.take(2300)}"
         addCard("Tool · $name", details, Color.rgb(245, 247, 245))

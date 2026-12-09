@@ -25,7 +25,7 @@ class ConversationStore(context: Context) {
                             calls.add(ToolCall(call.getString("id"), call.getString("name"), call.getString("argumentsJson")))
                         }
                     }
-                    add(GatewayMessage(item.getString("role"), item.optString("content"), calls, item.optString("toolCallId").ifBlank { null }))
+                    val role=item.optString("role"); if (role in setOf("user","assistant","tool")) add(GatewayMessage(role, item.optString("content"), calls, item.optString("toolCallId").ifBlank { null }))
                 }
             }
         }.getOrDefault(emptyList())
@@ -34,7 +34,7 @@ class ConversationStore(context: Context) {
     @Synchronized
     fun save(messages: List<GatewayMessage>) {
         val array = JSONArray()
-        messages.takeLast(MAX_MESSAGES).forEach { message ->
+        messages.filter { it.role in setOf("user","assistant","tool") }.takeLast(MAX_MESSAGES).forEach { message ->
             val item = JSONObject().put("role", message.role).put("content", message.content)
                 .put("toolCallId", message.toolCallId ?: "").put("toolCalls", JSONArray())
             message.toolCalls.forEach { call ->

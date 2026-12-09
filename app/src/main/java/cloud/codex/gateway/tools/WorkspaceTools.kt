@@ -14,10 +14,36 @@ class WorkspaceTools(private val context: Context) {
 
     fun setWorkspace(uri: Uri) = preferences.edit().putString("tree_uri", uri.toString()).apply()
     fun workspaceUri(): Uri? = preferences.getString("tree_uri", null)?.let(Uri::parse)
-    fun workspaceLabel(): String = workspaceUri()?.lastPathSegment ?: "No workspace selected"
+    fun isConnected(): Boolean {
+        val tree = workspaceUri() ?: return false
+        return resolver.persistedUriPermissions.any { permission ->
+            permission.uri == tree && permission.isReadPermission && permission.isWritePermission
+        }
+    }
+
+    fun workspaceLabel(): String {
+        val tree = workspaceUri() ?: return "No workspace selected"
+        val displayName = runCatching {
+            val document = DocumentsContract.buildDocumentUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree),
+            )
+            resolver.query(
+                document,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        return displayName?.takeIf { it.isNotBlank() }
+            ?: WorkspaceLabel.fromDocumentId(
+                runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull(),
+            )
+    }
 
     fun definitions(): List<ToolDefinition> = listOf(
-        ToolDefinition("list_files", "List files and directories in the selected workspace. Use an empty path for the root.", schema("path" to "string")),
+        ToolDefinition("list_files", "List files and directories in the connected workspace. Call this first for any workspace question. Use an empty path for the root.", schema("path" to "string")),
         ToolDefinition("read_file", "Read a UTF-8 text file inside the selected workspace, up to 256 KiB.", schema("path" to "string", required = true)),
         ToolDefinition("write_file", "Create or replace a UTF-8 text file inside the selected workspace. Parent directories are created.", schema("path" to "string", "content" to "string", required = true)),
         ToolDefinition("append_file", "Append UTF-8 text to a file inside the selected workspace, creating it if needed.", schema("path" to "string", "content" to "string", required = true)),
