@@ -42,4 +42,17 @@
     <string name="edit_provider">Edit provider</string>
     <string name="save_provider">Save provider</string>
     <string name="provider_saved">Provider saved</string>
+    <string name="tasks">Tasks</string>
+    <string name="chat_channel"># general</string>
+    <string name="workspace_channel"># %1$s</string>
+    <string name="provider_channel"># %1$s</string>
+    <string name="voice">Voice</string>
+    <string name="approve">Approve</string>
+    <string name="deny">Deny</string>
+    <string name="approval_title">Approve %1$s?</string>
+    <string name="approval_body">Kakehashi wants to change your workspace. Review before it runs.</string>
+    <string name="tasks_empty">No agent activity yet. Tool runs will appear here.</string>
+    <string name="activity_running">● %1$s — running</string>
+    <string name="activity_done">✓ %1$s — done</string>
+    <string name="activity_failed">✕ %1$s — failed</string>
 </resources>

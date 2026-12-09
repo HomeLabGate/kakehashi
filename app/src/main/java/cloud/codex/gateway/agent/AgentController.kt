@@ -14,6 +14,8 @@ class AgentController(context: Context, private val listener: Listener) {
     interface Listener {
         fun onMessage(message: GatewayMessage, providerId: String = "")
         fun onToolStarted(name: String, arguments: String) {}
+        /** Called on the agent thread before write/delete tools; block for UI. */
+        fun onToolApproval(name: String, arguments: String): Boolean = true
         fun onToolActivity(name: String, arguments: String, result: String)
         fun onBusyChanged(busy: Boolean)
         fun onStatus(status: String)
@@ -21,7 +23,7 @@ class AgentController(context: Context, private val listener: Listener) {
 
     private val providerStore = ProviderStore(context)
     private val tools = AgentTools(context)
-    private val router = GatewayRouter(HttpChatTransport())
+    private val router = GatewayRouter(HttpChatTransport(context))
     private val store = ConversationStore(context)
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -94,10 +96,18 @@ class AgentController(context: Context, private val listener: Listener) {
                         onStatus("Running ${call.name}")
                         onToolStarted(call.name, call.argumentsJson)
                     }
-                    val result = if (stopRequested) {
-                        """{"success":false,"error":"Cancelled by user"}"""
-                    } else {
-                        tools.execute(call.name, call.argumentsJson, settings.proxy)
+                    val needsApproval = call.name in APPROVAL_TOOLS
+                    val approved = !needsApproval || listener.onToolApproval(
+                        call.name,
+                        call.argumentsJson,
+                    )
+                    val result = when {
+                        stopRequested ->
+                            """{"success":false,"error":"Cancelled by user"}"""
+                        !approved ->
+                            """{"success":false,"error":"User denied this action"}"""
+                        else ->
+                            tools.execute(call.name, call.argumentsJson, settings.proxy)
                     }
                     val toolMessage = GatewayMessage("tool", result, toolCallId = call.id)
                     synchronized(transcript) { transcript.add(toolMessage) }
@@ -137,5 +147,8 @@ class AgentController(context: Context, private val listener: Listener) {
     private fun persist() = store.save(TranscriptSanitizer.sanitize(transcript()))
     private fun emit(block: Listener.() -> Unit) = main.post { listener.block() }
 
-    companion object { private const val MAX_TURNS = 10 }
+    companion object {
+        private const val MAX_TURNS = 10
+        private val APPROVAL_TOOLS = setOf("write_file", "append_file", "delete_file")
+    }
 }
