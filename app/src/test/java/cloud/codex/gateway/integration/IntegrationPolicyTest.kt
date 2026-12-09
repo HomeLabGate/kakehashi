@@ -147,12 +147,12 @@ class IntegrationPolicyTest {
     }
 
     @Test fun `contract values are pinned`() {
-        assertEquals("cloud.codex.gateway", KakehashiContract.PACKAGE_NAME)
+        assertEquals("app.nagisumi.kakehashi", KakehashiContract.PACKAGE_NAME)
         assertEquals(
-            "cloud.codex.gateway.action.INTEGRATION",
+            "app.nagisumi.kakehashi.action.INTEGRATION",
             KakehashiContract.SERVICE_ACTION,
         )
-        assertEquals("cloud.codex.gateway.action.PAIR", KakehashiContract.PAIR_ACTION)
+        assertEquals("app.nagisumi.kakehashi.action.PAIR", KakehashiContract.PAIR_ACTION)
         assertEquals(1, KakehashiContract.PROTOCOL_VERSION)
         assertEquals(32_000, KakehashiContract.MAX_CHAT_INPUT_CHARS)
         assertEquals(8_000, KakehashiContract.MAX_REWRITE_INPUT_CHARS)

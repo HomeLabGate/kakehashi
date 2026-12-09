@@ -10,13 +10,13 @@ executable form on this side, mirrored in Nagisumi's `:core:contracts`.
 
 ## Transport
 
-- Bound service, intent action `cloud.codex.gateway.action.INTEGRATION`,
-  package `cloud.codex.gateway`.
+- Bound service, intent action `app.nagisumi.kakehashi.action.INTEGRATION`,
+  package `app.nagisumi.kakehashi`.
 - Android `Messenger`. Request message `what = 1`, response `what = 2`,
   cancel `what = 3`. The JSON payload is a string in the message Bundle
   under key `payload`. Replies go to the request's `replyTo` Messenger.
 - Intents are only for opening Kakehashi and pairing
-  (`cloud.codex.gateway.action.PAIR`), never for model requests.
+  (`app.nagisumi.kakehashi.action.PAIR`), never for model requests.
 
 ## Pairing
 
