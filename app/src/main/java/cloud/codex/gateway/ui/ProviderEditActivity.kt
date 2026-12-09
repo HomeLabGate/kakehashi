@@ -11,7 +11,10 @@ import android.widget.ScrollView
 import android.widget.Toast
 import cloud.codex.gateway.data.Protocol
 import cloud.codex.gateway.data.ProviderConfig
+import cloud.codex.gateway.data.AuthType
 import cloud.codex.gateway.data.ProviderStore
+import cloud.codex.gateway.oauth.OAuthManager
+import java.util.concurrent.Executors
 
 class ProviderEditActivity : Activity() {
     private lateinit var store: ProviderStore
@@ -22,6 +25,8 @@ class ProviderEditActivity : Activity() {
     private lateinit var apiKey: android.widget.EditText
     private lateinit var rate: android.widget.EditText
     private lateinit var enabled: CheckBox
+    private lateinit var oauthStatus: android.widget.TextView
+    private val oauthExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +46,16 @@ class ProviderEditActivity : Activity() {
             textSize = 16f
             buttonTintList = android.content.res.ColorStateList.valueOf(Ui.teal)
         }
-        root.addView(Ui.text(this, if (provider.apiKey.isNotBlank()) "● Key saved (encrypted on this device)" else "○ No key saved", 13f, if (provider.apiKey.isNotBlank()) Ui.teal else Ui.faint).apply { setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8)) })
+        oauthStatus = Ui.text(this, when {
+            provider.connected && provider.accountLabel.isNotBlank() ->
+                "● Connected · ${provider.accountLabel}"
+            provider.connected -> "● Connected"
+            provider.apiKey.isNotBlank() -> "● Key saved (encrypted on this device)"
+            else -> "○ Not connected"
+        }, 13f, if (provider.connected || provider.apiKey.isNotBlank()) Ui.teal else Ui.faint)
+            .apply { setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8)) }
+        root.addView(oauthStatus)
+        addOAuthButtons(root)
         root.addView(enabled)
         name = addField(root, "Display name", provider.name)
         baseUrl = addField(root, "Base URL", provider.baseUrl)
@@ -56,6 +70,128 @@ class ProviderEditActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
         Ui.applyInsets(this, scroll)
+    }
+
+    private fun addOAuthButtons(root: LinearLayout) {
+        val isChatGpt = provider.id == "chatgpt" ||
+            provider.authType == AuthType.CHATGPT_OAUTH
+        val isOpenRouter = provider.id == "openrouter" ||
+            provider.authType == AuthType.OPENROUTER_OAUTH
+        if (!isChatGpt && !isOpenRouter) return
+        val manager = OAuthManager(this)
+        root.addView(
+            Ui.button(
+                this,
+                when {
+                    isChatGpt && provider.connected -> "Reconnect ChatGPT"
+                    isChatGpt -> "Sign in with ChatGPT"
+                    provider.connected -> "Reconnect OpenRouter"
+                    else -> "Connect OpenRouter"
+                },
+                primary = true,
+            ).apply {
+                setOnClickListener {
+                    isEnabled = false
+                    oauthStatus.text = "Opening browser…"
+                    oauthExecutor.execute {
+                        val result = runCatching {
+                            val openBrowser: (String) -> Unit = { url ->
+                                runOnUiThread {
+                                    startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(url),
+                                        ),
+                                    )
+                                }
+                            }
+                            val onStatus: (String) -> Unit = { status ->
+                                runOnUiThread { oauthStatus.text = status }
+                            }
+                            if (isChatGpt) {
+                                manager.connectChatGpt(provider, openBrowser, onStatus)
+                            } else {
+                                manager.connectOpenRouter(provider, openBrowser, onStatus)
+                            }
+                        }
+                        runOnUiThread {
+                            isEnabled = true
+                            result.onSuccess { updated ->
+                                provider = updated
+                                model.setText(updated.model)
+                                enabled.isChecked = updated.enabled
+                                oauthStatus.text =
+                                    "● Connected · ${updated.accountLabel}"
+                                oauthStatus.setTextColor(Ui.teal)
+                                Toast.makeText(
+                                    this@ProviderEditActivity,
+                                    "Connected",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { error ->
+                                oauthStatus.text =
+                                    error.message ?: "Connection failed"
+                                oauthStatus.setTextColor(Ui.danger)
+                            }
+                        }
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                    .apply { bottomMargin = Ui.dp(this@ProviderEditActivity, 8) }
+            },
+        )
+        if (provider.connected) {
+            root.addView(Ui.button(this, "Disconnect").apply {
+                setOnClickListener {
+                    isEnabled = false
+                    oauthExecutor.execute {
+                        val revoked = runCatching {
+                            if (isChatGpt) {
+                                manager.disconnectChatGpt(provider)
+                            } else {
+                                manager.disconnectOpenRouter(provider)
+                                true
+                            }
+                        }.getOrDefault(false)
+                        runOnUiThread {
+                            oauthStatus.text = if (revoked) {
+                                "○ Disconnected"
+                            } else {
+                                "○ Disconnected locally; remote revocation " +
+                                    "not confirmed"
+                            }
+                            oauthStatus.setTextColor(Ui.faint)
+                            Toast.makeText(
+                                this@ProviderEditActivity,
+                                "Disconnected",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                    .apply { bottomMargin = Ui.dp(this@ProviderEditActivity, 8) }
+            })
+        }
+        root.addView(
+            Ui.text(
+                this,
+                if (isChatGpt) {
+                    "Uses your ChatGPT Plus/Pro plan usage. Sign-in opens the " +
+                        "system browser; tokens stay encrypted on this device."
+                } else {
+                    "OpenRouter sign-in creates a user API key for Kakehashi; " +
+                        "it stays encrypted on this device."
+                },
+                12f,
+                Ui.muted,
+            ).apply { setPadding(0, 0, 0, Ui.dp(this, 8)) },
+        )
+    }
+
+    override fun onDestroy() {
+        oauthExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun addField(root: LinearLayout, label: String, value: String, password: Boolean = false): android.widget.EditText {

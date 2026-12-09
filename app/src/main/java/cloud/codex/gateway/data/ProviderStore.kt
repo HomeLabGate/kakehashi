@@ -23,7 +23,18 @@ class ProviderStore(context: Context) {
             } catch (error: Exception) {
                 ProviderPresets.defaults()
             }
-        }.map { it.copy(apiKey = secrets.get(it.id)) }
+        }.let { stored ->
+            val missing = ProviderPresets.defaults().filter { preset ->
+                stored.none { it.id == preset.id }
+            }
+            stored + missing
+        }.map {
+            val secret = secrets.get(it.id)
+            it.copy(
+                apiKey = if (it.authType == AuthType.CHATGPT_OAUTH) "" else secret,
+                connected = secret.isNotBlank(),
+            )
+        }
         return GatewaySettings(
             providers = providers,
             strategy = runCatching { RouteStrategy.valueOf(preferences.getString(KEY_STRATEGY, null) ?: "FALLBACK") }.getOrDefault(RouteStrategy.FALLBACK),
@@ -35,10 +46,10 @@ class ProviderStore(context: Context) {
     fun saveProvider(config: ProviderConfig) {
         require(config.id.isNotBlank()) { "Provider id is required" }
         require(config.name.isNotBlank()) { "Provider name is required" }
-        require(config.model.isNotBlank()) { "Model is required" }
+        require(config.model.isNotBlank() || config.authType == AuthType.CHATGPT_OAUTH) { "Model is required" }
         require(config.requestsPerMinute in 1..6000) { "Rate limit must be 1–6000 requests/minute" }
         require(config.baseUrl.startsWith("https://") || config.baseUrl.startsWith("http://")) { "Base URL must use HTTP(S)" }
-        secrets.put(config.id, config.apiKey.trim())
+        if (config.authType != AuthType.CHATGPT_OAUTH) secrets.put(config.id, config.apiKey.trim())
         val providers = getSettings().providers.toMutableList()
         val index = providers.indexOfFirst { it.id == config.id }
         if (index >= 0) providers[index] = config else providers.add(config)
@@ -95,7 +106,9 @@ class ProviderStore(context: Context) {
                 .put("model", provider.model)
                 .put("enabled", provider.enabled)
                 .put("requestsPerMinute", provider.requestsPerMinute)
-                .put("custom", provider.custom))
+                .put("custom", provider.custom)
+                .put("authType", provider.authType.name)
+                .put("accountLabel", provider.accountLabel))
         }
         preferences.edit().putString(KEY_PROVIDERS, array.toString()).apply()
     }
@@ -109,6 +122,9 @@ class ProviderStore(context: Context) {
         enabled = optBoolean("enabled"),
         requestsPerMinute = optInt("requestsPerMinute", 60).coerceIn(1, 6000),
         custom = optBoolean("custom"),
+        authType = runCatching { AuthType.valueOf(optString("authType", "API_KEY")) }
+            .getOrDefault(AuthType.API_KEY),
+        accountLabel = optString("accountLabel"),
     )
 
     companion object {

@@ -2,6 +2,7 @@ package cloud.codex.gateway.data
 
 enum class Protocol { OPENAI, ANTHROPIC }
 enum class RouteStrategy { FALLBACK, ROUND_ROBIN }
+enum class AuthType { API_KEY, CHATGPT_OAUTH, OPENROUTER_OAUTH }
 
 data class ProviderConfig(
     val id: String,
@@ -13,6 +14,9 @@ data class ProviderConfig(
     val enabled: Boolean = false,
     val requestsPerMinute: Int = 60,
     val custom: Boolean = false,
+    val authType: AuthType = AuthType.API_KEY,
+    val accountLabel: String = "",
+    val connected: Boolean = false,
 )
 
 data class ProxyConfig(val host: String = "", val port: Int = 0) {
@@ -27,6 +31,7 @@ data class GatewaySettings(
 
 object ProviderPresets {
     fun defaults(): List<ProviderConfig> = listOf(
+        ProviderConfig("chatgpt", "ChatGPT (Plus/Pro)", Protocol.OPENAI, "https://api.openai.com/v1", model = "", authType = AuthType.CHATGPT_OAUTH),
         ProviderConfig("openai", "OpenAI", Protocol.OPENAI, "https://api.openai.com/v1", model = "gpt-4o-mini", enabled = true),
         ProviderConfig("anthropic", "Anthropic", Protocol.ANTHROPIC, "https://api.anthropic.com", model = "claude-3-5-haiku-latest"),
         ProviderConfig("gemini", "Google Gemini", Protocol.OPENAI, "https://generativelanguage.googleapis.com/v1beta/openai", model = "gemini-2.0-flash"),
