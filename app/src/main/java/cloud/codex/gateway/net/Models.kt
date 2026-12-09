@@ -1,0 +1,24 @@
+package cloud.codex.gateway.net
+
+import cloud.codex.gateway.data.ProviderConfig
+import cloud.codex.gateway.data.ProxyConfig
+import org.json.JSONObject
+
+data class ToolCall(val id: String, val name: String, val argumentsJson: String)
+data class GatewayMessage(
+    val role: String,
+    val content: String = "",
+    val toolCalls: List<ToolCall> = emptyList(),
+    val toolCallId: String? = null,
+)
+data class ToolDefinition(val name: String, val description: String, val parameters: JSONObject)
+data class GatewayReply(val message: GatewayMessage, val providerId: String, val raw: JSONObject)
+
+interface ChatTransport {
+    fun send(
+        config: ProviderConfig,
+        messages: List<GatewayMessage>,
+        tools: List<ToolDefinition>,
+        proxy: ProxyConfig,
+    ): GatewayReply
+}

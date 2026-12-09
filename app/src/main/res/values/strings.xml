@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Codex Cloud</string>
+    <string name="workspace_label">Workspace: %1$s</string>
+    <string name="include_in_routing">Include in routing</string>
+</resources>

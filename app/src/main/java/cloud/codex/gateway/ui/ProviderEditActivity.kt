@@ -1,0 +1,86 @@
+package cloud.codex.gateway.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import cloud.codex.gateway.data.Protocol
+import cloud.codex.gateway.data.ProviderConfig
+import cloud.codex.gateway.data.ProviderStore
+
+class ProviderEditActivity : Activity() {
+    private lateinit var store: ProviderStore
+    private lateinit var provider: ProviderConfig
+    private lateinit var name: android.widget.EditText
+    private lateinit var baseUrl: android.widget.EditText
+    private lateinit var model: android.widget.EditText
+    private lateinit var apiKey: android.widget.EditText
+    private lateinit var rate: android.widget.EditText
+    private lateinit var enabled: CheckBox
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = ProviderStore(this)
+        val id = intent.getStringExtra(EXTRA_PROVIDER_ID)
+        val loaded = store.getSettings().providers.firstOrNull { it.id == id }
+        if (loaded == null) { finish(); return }
+        provider = loaded
+        val root = Ui.column(this).apply { setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 28)) }
+        root.addView(Ui.button(this, "‹ Back").apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        root.addView(Ui.text(this, "Edit provider", 27f, bold = true))
+        root.addView(Ui.text(this, "${provider.protocol.name} · ${if (provider.custom) "Custom endpoint" else "Preset"}", 13f, Ui.muted).apply { setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 16)) })
+        enabled = CheckBox(this).apply { setText(cloud.codex.gateway.R.string.include_in_routing); isChecked = provider.enabled }
+        root.addView(enabled)
+        name = addField(root, "Display name", provider.name)
+        baseUrl = addField(root, "Base URL", provider.baseUrl)
+        model = addField(root, "Model", provider.model)
+        apiKey = addField(root, "API key (stored encrypted)", provider.apiKey, true)
+        rate = addField(root, "Rate limit (requests per minute)", provider.requestsPerMinute.toString()).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        root.addView(Ui.text(this, "The base URL excludes /chat/completions for OpenAI-compatible APIs and excludes /v1/messages for Anthropic-compatible APIs. Leave the key empty for local unauthenticated servers.", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 12), 0, 0) })
+        root.addView(Ui.button(this, "Save provider", true).apply { setOnClickListener { save() } }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@ProviderEditActivity, 18) })
+        if (provider.custom) {
+            root.addView(Ui.button(this, "Delete custom provider").apply { setOnClickListener { confirmDelete() } }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@ProviderEditActivity, 8) })
+        }
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun addField(root: LinearLayout, label: String, value: String, password: Boolean = false): android.widget.EditText {
+        root.addView(Ui.text(this, label, 13f, Ui.muted).apply { setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4)) })
+        val input = Ui.input(this, label, value, password)
+        root.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return input
+    }
+
+    private fun save() {
+        try {
+            val updated = provider.copy(
+                name = name.text.toString().trim(),
+                baseUrl = baseUrl.text.toString().trim().trimEnd('/'),
+                model = model.text.toString().trim(),
+                apiKey = apiKey.text.toString().trim(),
+                requestsPerMinute = rate.text.toString().toInt(),
+                enabled = enabled.isChecked,
+            )
+            store.saveProvider(updated)
+            Toast.makeText(this, "Provider saved", Toast.LENGTH_SHORT).show()
+            finish()
+        } catch (error: Exception) {
+            Toast.makeText(this, error.message ?: "Check the provider fields", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this).setTitle("Delete custom provider?")
+            .setMessage("This removes its settings and encrypted API key from this device.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ -> store.deleteProvider(provider.id); finish() }
+            .show()
+    }
+
+    companion object { const val EXTRA_PROVIDER_ID = "provider_id" }
+}

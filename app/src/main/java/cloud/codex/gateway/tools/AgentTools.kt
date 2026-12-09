@@ -1,0 +1,22 @@
+package cloud.codex.gateway.tools
+
+import android.content.Context
+import cloud.codex.gateway.data.ProxyConfig
+import cloud.codex.gateway.net.ToolDefinition
+import org.json.JSONObject
+
+class AgentTools(context: Context) {
+    val workspace = WorkspaceTools(context)
+    private val web = WebFetchTool()
+
+    fun definitions(): List<ToolDefinition> = workspace.definitions() + web.definition()
+
+    fun execute(name: String, arguments: String, proxy: ProxyConfig): String {
+        val args = try {
+            if (arguments.isBlank()) JSONObject() else JSONObject(arguments)
+        } catch (error: Exception) {
+            return JSONObject().put("success", false).put("error", "Tool arguments were not valid JSON").toString()
+        }
+        return if (name == "web_fetch") web.execute(args, proxy) else workspace.execute(name, args)
+    }
+}
