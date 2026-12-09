@@ -25,10 +25,10 @@ optional companion:
   library, submodule, or copied code. Each repo mirrors the contract
   constants and pins them with tests.
 - Kakehashi is not added to Nagisumi's `SuiteApp` enum or release catalog
-  yet: its application ID is `cloud.codex.gateway`, not
-  `app.nagisumi.kakehashi`, and suite assumptions (`.debug` suffix, same
-  signing key, catalog asset) do not hold. Promoting it is a later owner
-  decision (see Open decisions).
+  yet. Its application ID is now `app.nagisumi.kakehashi` (owner decision,
+  rename PR), but suite assumptions (`.debug` suffix, same signing key,
+  catalog asset) do not hold yet. Promoting it is a later owner decision
+  (see Open decisions).
 
 ## Integration architecture
 
@@ -180,10 +180,9 @@ without adding Compose or runtime dependencies to Kakehashi:
 
 ## Open decisions for the owner
 
-1. Package ID: keep `cloud.codex.gateway` (preserves installed data) or
-   rename to `app.nagisumi.kakehashi` before any release (cleaner suite
-   story, breaks existing installs and pairings). Recommendation: keep for
-   now, decide at Phase 4.
+1. Package ID: DECIDED — `app.nagisumi.kakehashi`. The old package name is
+   not kept; the renamed app installs as a new app and old data/keys do
+   not carry over.
 2. Signing: same key as Nagisumi suite or its own? Pairing works either
    way; same key enables signature-permission defence in depth and suite
    catalog promotion.

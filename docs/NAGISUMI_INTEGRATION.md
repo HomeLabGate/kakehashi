@@ -10,13 +10,13 @@ executable form on this side, mirrored in Nagisumi's `:core:contracts`.
 
 ## Transport
 
-- Bound service, intent action `cloud.codex.gateway.action.INTEGRATION`,
-  package `cloud.codex.gateway`.
+- Bound service, intent action `app.nagisumi.kakehashi.action.INTEGRATION`,
+  package `app.nagisumi.kakehashi`.
 - Android `Messenger`. Request message `what = 1`, response `what = 2`,
   cancel `what = 3`. The JSON payload is a string in the message Bundle
   under key `payload`. Replies go to the request's `replyTo` Messenger.
 - Intents are only for opening Kakehashi and pairing
-  (`cloud.codex.gateway.action.PAIR`), never for model requests.
+  (`app.nagisumi.kakehashi.action.PAIR`), never for model requests.
 
 ## Pairing
 
@@ -31,7 +31,7 @@ executable form on this side, mirrored in Nagisumi's `:core:contracts`.
    re-checks package and certificate; revocation takes effect on the next
    request. Debug and release builds pair separately.
 4. The pairing intent may carry requested capability wire names in the
-   `cloud.codex.gateway.extra.CAPABILITIES` StringArrayList extra. They are
+   `app.nagisumi.kakehashi.extra.CAPABILITIES` StringArrayList extra. They are
    shown to the user and only what is shown can be granted; with no extra,
    only `status` is requested. Identity never comes from extras: the
    pairing screen trusts only `getCallingPackage()`, so callers must use
