@@ -9,7 +9,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.CodexCloud">
+        android:theme="@style/Theme.Kakehashi">
         <activity android:name=".ui.ProviderEditActivity" android:exported="false" />
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.MainActivity" android:exported="true">

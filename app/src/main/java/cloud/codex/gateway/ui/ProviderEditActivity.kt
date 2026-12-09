@@ -32,9 +32,16 @@ class ProviderEditActivity : Activity() {
         provider = loaded
         val root = Ui.column(this).apply { setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 28)) }
         root.addView(Ui.button(this, "‹ Back").apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        root.addView(Ui.text(this, "Edit provider", 27f, bold = true))
+        root.addView(Ui.text(this, getString(cloud.codex.gateway.R.string.edit_provider), 28f, bold = true))
         root.addView(Ui.text(this, "${provider.protocol.name} · ${if (provider.custom) "Custom endpoint" else "Preset"}", 13f, Ui.muted).apply { setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 16)) })
-        enabled = CheckBox(this).apply { setText(cloud.codex.gateway.R.string.include_in_routing); isChecked = provider.enabled }
+        enabled = CheckBox(this).apply {
+            setText(cloud.codex.gateway.R.string.include_in_routing)
+            isChecked = provider.enabled
+            setTextColor(Ui.ink)
+            textSize = 16f
+            buttonTintList = android.content.res.ColorStateList.valueOf(Ui.teal)
+        }
+        root.addView(Ui.text(this, if (provider.apiKey.isNotBlank()) "● Key saved (encrypted on this device)" else "○ No key saved", 13f, if (provider.apiKey.isNotBlank()) Ui.teal else Ui.faint).apply { setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8)) })
         root.addView(enabled)
         name = addField(root, "Display name", provider.name)
         baseUrl = addField(root, "Base URL", provider.baseUrl)
@@ -46,7 +53,9 @@ class ProviderEditActivity : Activity() {
         if (provider.custom) {
             root.addView(Ui.button(this, "Delete custom provider").apply { setOnClickListener { confirmDelete() } }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@ProviderEditActivity, 8) })
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        val scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
+        Ui.applyInsets(this, scroll)
     }
 
     private fun addField(root: LinearLayout, label: String, value: String, password: Boolean = false): android.widget.EditText {
