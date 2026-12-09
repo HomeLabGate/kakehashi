@@ -20,3 +20,13 @@ captures/
 # OS / editors
 .DS_Store
 Thumbs.db
+
+# Kotlin compiler cache
+.kotlin/
+
+# AI agent local config and logs
+.claude/
+.aider*
+.cursor/
+.gemini/
+.codex/
