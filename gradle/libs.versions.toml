@@ -2,6 +2,7 @@
 # already has every download it needs.
 [versions]
 agp = "9.5.1"
+kotlin = "2.4.21"
 junit = "4.13.2"
 orgJson = "20260814"
 
@@ -11,3 +12,4 @@ org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
