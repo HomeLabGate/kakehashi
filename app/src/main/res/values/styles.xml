@@ -1,12 +1,12 @@
 <resources>
     <style name="Theme.Kakehashi" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#E7E9EA</item>
+        <item name="android:colorAccent">#E8E1D4</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">#000000</item>
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:windowBackground">#000000</item>
-        <item name="android:textColorPrimary">#F2F2F2</item>
+        <item name="android:textColorPrimary">#F2F0EB</item>
         <item name="android:textColorSecondary">#9A9A9E</item>
         <item name="android:colorBackground">#000000</item>
     </style>

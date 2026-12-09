@@ -14,8 +14,8 @@
     <string name="workspace_none">No workspace</string>
     <string name="provider_none">No provider enabled</string>
     <string name="provider_chip">%1$s · %2$s</string>
-    <string name="empty_title">Your bridge to your models</string>
-    <string name="empty_body">Configure a provider, connect a workspace, then ask. Kakehashi can list, read, write and delete workspace files and fetch public web pages — tool activity shows here.</string>
+    <string name="empty_title">What are we working on?</string>
+    <string name="empty_body">Ask a question or bring in a workspace folder.</string>
     <string name="setup_provider_done">✓ Provider enabled</string>
     <string name="setup_provider_todo">○ Enable a provider in Settings</string>
     <string name="setup_workspace_done">✓ Workspace connected</string>
@@ -51,8 +51,19 @@
     <string name="deny">Deny</string>
     <string name="approval_title">Approve %1$s?</string>
     <string name="approval_body">Kakehashi wants to change your workspace. Review before it runs.</string>
-    <string name="tasks_empty">No agent activity yet. Tool runs will appear here.</string>
+    <string name="tasks_empty">Nothing yet. Tool runs from this session will appear here.</string>
     <string name="activity_running">● %1$s — running</string>
     <string name="activity_done">✓ %1$s — done</string>
     <string name="activity_failed">✕ %1$s — failed</string>
+    <string name="chat_tab">Chat</string>
+    <string name="activity_tab">Activity</string>
+    <string name="activity_caption">Follow tool runs from this session.</string>
+    <string name="new_chat_accessibility">Start a new chat</string>
+    <string name="new_chat_warning">Starting a new chat clears the current conversation.</string>
+    <string name="provider_setup_action">Set up a provider</string>
+    <string name="provider_first_in_route">First in routing: %1$s</string>
+    <string name="provider_round_robin">Routing: round robin</string>
+    <string name="change_workspace">Change workspace: %1$s</string>
+    <string name="workspace_menu">Workspace and routing</string>
+    <string name="chat_menu">Chat options</string>
 </resources>
