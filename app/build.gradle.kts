@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "cloud.codex.gateway"
+    namespace = "app.nagisumi.kakehashi"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "cloud.codex.gateway"
+        applicationId = "app.nagisumi.kakehashi"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
