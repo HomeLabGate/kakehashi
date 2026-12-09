@@ -26,7 +26,7 @@ class WebFetchTool {
             connection.instanceFollowRedirects = true
             connection.connectTimeout = 20_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "CodexCloud-Android/1.0")
+            connection.setRequestProperty("User-Agent", "Kakehashi-Android/1.0")
             connection.setRequestProperty("Accept", "text/html,text/plain,application/json;q=0.9,*/*;q=0.5")
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream

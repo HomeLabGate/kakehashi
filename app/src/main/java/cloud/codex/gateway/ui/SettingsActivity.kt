@@ -31,12 +31,29 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 28))
         }
         root.addView(Ui.button(this, "‹ Back").apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        root.addView(Ui.text(this, "Gateway settings", 27f, bold = true))
-        root.addView(Ui.text(this, "Providers are tried in the order shown. API keys stay encrypted on this device.", 14f, Ui.muted).apply { setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 18)) })
+        root.addView(Ui.text(this, getString(cloud.codex.gateway.R.string.gateway_settings), 28f, bold = true))
+        root.addView(Ui.text(this, getString(cloud.codex.gateway.R.string.settings_subtitle), 14f, Ui.muted).apply { setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 18)) })
 
         root.addView(Ui.text(this, "Routing", 19f, bold = true))
         strategy = Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Fallback chain", "Round robin + failover"))
+            background = Ui.roundedDp(this@SettingsActivity, Ui.surfaceHigh, 14, Ui.line)
+            setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8))
+            adapter = object : ArrayAdapter<String>(
+                this@SettingsActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("Fallback chain", "Round robin + failover"),
+            ) {
+                override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup) =
+                    (super.getView(position, convertView, parent) as android.widget.TextView).apply {
+                        setTextColor(Ui.ink)
+                    }
+                override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup) =
+                    (super.getDropDownView(position, convertView, parent) as android.widget.TextView).apply {
+                        setTextColor(Ui.ink)
+                        setBackgroundColor(Ui.surfaceHigh)
+                        setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14))
+                    }
+            }
         }
         root.addView(strategy, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(Ui.text(this, "Optional HTTP(S) proxy", 14f, Ui.muted).apply { setPadding(0, Ui.dp(this, 14), 0, 0) })
@@ -62,6 +79,7 @@ class SettingsActivity : Activity() {
         root.addView(Ui.text(this, "Local endpoints: for Ollama on an emulator host, use 10.0.2.2. On a physical phone, use the computer's LAN address and allow cleartext/local network access.", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 16), 0, 0) })
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
+        Ui.applyInsets(this, scroll)
     }
 
     override fun onResume() {
@@ -78,7 +96,13 @@ class SettingsActivity : Activity() {
         items.forEachIndexed { index, provider ->
             val card = Ui.card(this)
             card.addView(Ui.text(this, provider.name, 17f, bold = true))
-            card.addView(Ui.text(this, "${if (provider.enabled) "Enabled" else "Disabled"} · ${provider.protocol.name} · ${provider.model.ifBlank { "No model" }}", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8)) })
+            card.addView(Ui.text(this, "${if (provider.enabled) "Enabled" else "Disabled"} · ${provider.protocol.name} · ${provider.model.ifBlank { "No model" }}", 12f, if (provider.enabled) Ui.teal else Ui.muted).apply { setPadding(0, Ui.dp(this, 4), 0, 0) })
+            card.addView(Ui.text(this, when {
+                provider.connected && provider.accountLabel.isNotBlank() -> "● Connected · ${provider.accountLabel}"
+                provider.connected -> "● Connected"
+                provider.apiKey.isNotBlank() -> "● Key saved"
+                else -> "○ No key"
+            }, 12f, if (provider.connected || provider.apiKey.isNotBlank()) Ui.teal else Ui.faint).apply { setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8)) })
             val buttons = Ui.row(this)
             buttons.addView(Ui.button(this, "↑").apply { isEnabled = index > 0; setOnClickListener { store.moveProvider(provider.id, true); onResume() } })
             buttons.addView(Ui.button(this, "↓").apply { isEnabled = index < items.lastIndex; setOnClickListener { store.moveProvider(provider.id, false); onResume() } })
