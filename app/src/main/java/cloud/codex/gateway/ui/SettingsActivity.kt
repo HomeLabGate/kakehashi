@@ -97,7 +97,12 @@ class SettingsActivity : Activity() {
             val card = Ui.card(this)
             card.addView(Ui.text(this, provider.name, 17f, bold = true))
             card.addView(Ui.text(this, "${if (provider.enabled) "Enabled" else "Disabled"} · ${provider.protocol.name} · ${provider.model.ifBlank { "No model" }}", 12f, if (provider.enabled) Ui.teal else Ui.muted).apply { setPadding(0, Ui.dp(this, 4), 0, 0) })
-            card.addView(Ui.text(this, if (provider.apiKey.isNotBlank()) "● Key saved" else "○ No key", 12f, if (provider.apiKey.isNotBlank()) Ui.teal else Ui.faint).apply { setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8)) })
+            card.addView(Ui.text(this, when {
+                provider.connected && provider.accountLabel.isNotBlank() -> "● Connected · ${provider.accountLabel}"
+                provider.connected -> "● Connected"
+                provider.apiKey.isNotBlank() -> "● Key saved"
+                else -> "○ No key"
+            }, 12f, if (provider.connected || provider.apiKey.isNotBlank()) Ui.teal else Ui.faint).apply { setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8)) })
             val buttons = Ui.row(this)
             buttons.addView(Ui.button(this, "↑").apply { isEnabled = index > 0; setOnClickListener { store.moveProvider(provider.id, true); onResume() } })
             buttons.addView(Ui.button(this, "↓").apply { isEnabled = index < items.lastIndex; setOnClickListener { store.moveProvider(provider.id, false); onResume() } })

@@ -1,6 +1,9 @@
 package cloud.codex.gateway.net
 
+import android.content.Context
+import cloud.codex.gateway.data.AuthType
 import cloud.codex.gateway.data.Protocol
+import cloud.codex.gateway.oauth.OAuthManager
 import cloud.codex.gateway.data.ProviderConfig
 import cloud.codex.gateway.data.ProxyConfig
 import java.io.IOException
@@ -10,13 +13,17 @@ import java.net.Proxy
 import java.net.URL
 import org.json.JSONObject
 
-class HttpChatTransport : ChatTransport {
+class HttpChatTransport(context: Context? = null) : ChatTransport {
+    private val oauth = context?.let { OAuthManager(it) }
     override fun send(
         config: ProviderConfig,
         messages: List<GatewayMessage>,
         tools: List<ToolDefinition>,
         proxy: ProxyConfig,
     ): GatewayReply {
+        if (config.authType == AuthType.CHATGPT_OAUTH) {
+            return sendResponses(config, messages, tools)
+        }
         val path = if (config.protocol == Protocol.OPENAI) "/chat/completions" else "/v1/messages"
         val body = if (config.protocol == Protocol.OPENAI) {
             OpenAiCodec.request(config, messages, tools)
@@ -44,6 +51,42 @@ class HttpChatTransport : ChatTransport {
             if (status !in 200..299) throw IOException("HTTP $status: ${errorMessage(responseText)}")
             val raw = JSONObject(responseText)
             if (config.protocol == Protocol.OPENAI) OpenAiCodec.parse(config.id, raw) else AnthropicCodec.parse(config.id, raw)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun sendResponses(
+        config: ProviderConfig,
+        messages: List<GatewayMessage>,
+        tools: List<ToolDefinition>,
+    ): GatewayReply {
+        require(config.model.isNotBlank()) {
+            "Choose a ChatGPT model in Settings after connecting"
+        }
+        val manager = oauth ?: throw IOException("ChatGPT OAuth unavailable")
+        val accessToken = manager.validAccessToken(config)
+        val connection = open(URL("https://api.openai.com/v1/responses"), ProxyConfig())
+        return try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 25_000
+            connection.readTimeout = 180_000
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "text/event-stream")
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            connection.doOutput = true
+            connection.outputStream.bufferedWriter(Charsets.UTF_8).use {
+                it.write(ResponsesCodec.request(config, messages, tools).toString())
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }.orEmpty()
+                throw IOException("HTTP $status: ${errorMessage(text)}")
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                ResponsesCodec.parseStream(config.id, reader.lineSequence())
+            }
         } finally {
             connection.disconnect()
         }
