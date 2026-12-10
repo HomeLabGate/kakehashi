@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "CodexCloud"
+rootProject.name = "Kakehashi"
 include(":app")
