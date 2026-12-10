@@ -8,7 +8,8 @@ A lightweight native Android agent harness with multi-provider chat, OpenAI/Anth
 - **Providers:** OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, NVIDIA NIM, Ollama, plus custom OpenAI- or Anthropic-compatible endpoints.
 - **Small OmniRoute-style gateway:** ordered fallback, round-robin starting provider with failover, per-provider requests/minute limits, and an optional HTTP(S) proxy.
 - **Agent loop:** up to ten model/tool rounds per message. Supports parallel tool calls in the model response and keeps the full transcript for follow-up messages.
-- **Workspace tools:** list, read, write, append, and delete text files inside a folder selected with Android's Storage Access Framework. Parent-directory creation, traversal protection, and file size limits are built in.
+- **Workspace tools:** list, read, write, append, edit (exact-string replace with a diff in the approval card), move, copy, make directories, and delete inside a folder selected with Android's Storage Access Framework, plus recursive name-glob `search_files` and regex `grep`. Parent-directory creation, traversal protection, and file size limits are built in. Every write first snapshots the previous version to app-private storage, so `undo_snapshot` can revert a run.
+- **Termux commands (optional):** `run_command` runs a shell command in Termux against a mirror of the workspace and syncs changed files back, with per-call approval, a timeout, and capped output. Needs Termux set up as described under Safety and limits.
 - **Web fetch:** public HTTP(S) pages and text resources, with timeouts and response limits. Tool calls and results appear in the chat.
 - **Local privacy:** API keys are encrypted with a device-bound Android Keystore AES/GCM key. Conversations are stored only in app-private storage. Android backup is disabled.
 
@@ -61,9 +62,10 @@ Alternatively, copy `app-debug.apk` to the phone and open it. Android will ask p
 
 ## Safety and limits
 
-- File tools can modify or delete content inside the selected workspace. Review tool arguments and results, and keep a backup or use version control.
+- File tools can modify or delete content inside the selected workspace. Anything that writes or runs a command needs your approval on every call (edits show a diff first). Before each write, the previous version is snapshotted to app-private storage (at most 50 snapshots / 32 MiB, pruned oldest first) and `undo_snapshot` restores it; a change too large to snapshot (over 16 MiB or 500 files) is refused instead of running without an undo path. Still keep a backup or use version control.
 - The workspace is limited to the granted document tree. Absolute paths, `..`, and other path traversal forms are rejected.
-- Text reads are limited to 256 KiB, writes to 1 MiB, listings to 200 entries, and web responses to roughly 512 KiB.
+- Text reads are limited to 256 KiB, writes to 1 MiB, listings to 200 entries, and web responses to roughly 512 KiB. `grep` skips binary files and files over 256 KiB, scans at most 4 MiB, and returns at most 500 matches; `search_files` walks at most 5,000 entries.
+- `run_command` is optional and off until you set Termux up: install Termux (>= 0.109), set `allow-external-apps = true` in `~/.termux/termux.properties`, grant Kakehashi the "Run commands in Termux environment" permission in Android Settings, and give Termux storage access so it can reach the workspace mirror in Kakehashi's app-specific external storage (`Android/data/<app>/files/workspace-mirror`, a copy of the workspace that stays there until the next run). The command runs in Termux's context with bash, a timeout of at most 120 seconds enforced inside Termux, and output capped at 32 KiB per stream. Changed, new, and deleted mirror files sync back to the workspace (snapshotted first); on timeout or a Termux error nothing syncs back. Workspaces over 2,000 files or 64 MiB are not mirrored. A command can do anything Termux can, so approve each run carefully.
 - Tool results and web pages are treated as untrusted content in the system prompt. Do not paste credentials into chat or workspace files sent to a provider.
 - Chat responses are non-streaming. Long model requests can take up to two minutes per provider attempt. The agent stops after ten tool rounds to avoid unattended loops.
 - The optional proxy supports HTTP CONNECT-style proxying through `HttpURLConnection`; proxy authentication and SOCKS are not included.

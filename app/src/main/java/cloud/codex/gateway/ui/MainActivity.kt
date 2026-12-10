@@ -677,7 +677,7 @@ class MainActivity : Activity(), AgentController.Listener {
         scrollToBottom()
     }
 
-    override fun onToolApproval(name: String, arguments: String): Boolean {
+    override fun onToolApproval(name: String, arguments: String, detail: String): Boolean {
         val latch = CountDownLatch(1)
         val approved = AtomicBoolean(false)
         runOnUiThread {
@@ -698,7 +698,12 @@ class MainActivity : Activity(), AgentController.Listener {
                     .apply { setPadding(0, Ui.dp(this, 6), 0, 0) },
             )
             card.addView(
-                Ui.text(this, arguments.take(700), 12f, Ui.muted).apply {
+                Ui.text(
+                    this,
+                    detail.ifBlank { arguments.take(700) }.take(4_500),
+                    12f,
+                    Ui.muted,
+                ).apply {
                     setTextIsSelectable(true)
                     setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 12))
                 },
