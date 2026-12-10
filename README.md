@@ -7,6 +7,8 @@ A lightweight native Android agent harness with multi-provider chat, OpenAI/Anth
 - **Native Kotlin app:** one Android module, platform views, no runtime UI/network framework and no third-party runtime dependencies.
 - **Providers:** OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, NVIDIA NIM, Ollama, plus custom OpenAI- or Anthropic-compatible endpoints.
 - **Small OmniRoute-style gateway:** ordered fallback, round-robin starting provider with failover, per-provider requests/minute limits, and an optional HTTP(S) proxy.
+- **Route combos:** an ordered list of (provider, model) targets, so one aggregator can fail over across its models; Single mode is a combo of one. Bad requests (400/422) do not fail over; auth/model-not-found/408/429/5xx/timeouts do, and a 429's Retry-After becomes the cooldown. Background `GET /models` health checks and per-target usage (requests, tokens, latency p50/p95) are in Settings.
+- **Optional local endpoint:** an off-by-default, loopback-only, token-authenticated OpenAI-compatible endpoint (`/v1/chat/completions`, `/v1/models`) for other apps on the phone. See `docs/LOCAL_ENDPOINT.md` for the auth model and its limits.
 - **Agent loop:** up to ten model/tool rounds per message. Supports parallel tool calls in the model response and keeps the full transcript for follow-up messages.
 - **Workspace tools:** list, read, write, append, and delete text files inside a folder selected with Android's Storage Access Framework. Parent-directory creation, traversal protection, and file size limits are built in.
 - **Web fetch:** public HTTP(S) pages and text resources, with timeouts and response limits. Tool calls and results appear in the chat.

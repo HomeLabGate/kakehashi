@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import cloud.codex.gateway.data.ProviderStore
+import cloud.codex.gateway.data.UsageStore
 import cloud.codex.gateway.net.GatewayMessage
 import cloud.codex.gateway.net.GatewayRouter
 import cloud.codex.gateway.net.HttpChatTransport
@@ -23,7 +24,7 @@ class AgentController(context: Context, private val listener: Listener) {
 
     private val providerStore = ProviderStore(context)
     private val tools = AgentTools(context)
-    private val router = GatewayRouter(HttpChatTransport(context))
+    private val router = GatewayRouter(HttpChatTransport(context), usage = UsageStore.tracker(context))
     private val store = ConversationStore(context)
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())

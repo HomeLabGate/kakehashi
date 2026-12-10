@@ -15,7 +15,9 @@ import cloud.codex.gateway.data.AuthType
 import cloud.codex.gateway.data.ProviderStore
 import cloud.codex.gateway.oauth.OAuthManager
 import cloud.codex.gateway.net.ModelCatalog
+import cloud.codex.gateway.net.ModelGrouping
 import cloud.codex.gateway.net.ModelInfo
+import cloud.codex.gateway.net.ModelPickerRow
 import java.util.concurrent.Executors
 
 class ProviderEditActivity : Activity() {
@@ -127,39 +129,83 @@ class ProviderEditActivity : Activity() {
         }
     }
 
+    /**
+     * Grouped picker: favourites first, then prefix groups (openrouter/,
+     * nvidia/, ...). Rows come from [ModelGrouping] in one pass and are shown
+     * in a recycling ListView, so 6k+ aggregator ids never become 6k views.
+     * Long-press a model to star/unstar it.
+     */
     private fun showModelPicker() {
         val filter = Ui.input(this, "Filter models")
-        val visible = models.toMutableList()
-        val adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, visible.map { it.id }.toMutableList()) {
-            override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup) =
-                (super.getView(position, convertView, parent) as android.widget.TextView).apply {
-                    setTextColor(Ui.ink)
-                    if (getItem(position) == model.text.toString().trim()) setTextColor(Ui.teal)
+        var favourites = provider.favouriteModels.toSet()
+        var rows: List<ModelPickerRow> = ModelGrouping.rows(models, favourites)
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(position: Int) = rows[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getViewTypeCount() = 2
+            override fun getItemViewType(position: Int) =
+                if (rows[position] is ModelPickerRow.Header) 0 else 1
+            override fun areAllItemsEnabled() = false
+            override fun isEnabled(position: Int) = rows[position] is ModelPickerRow.Model
+            override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                val view = (convertView as? android.widget.TextView)
+                    ?: android.widget.TextView(this@ProviderEditActivity)
+                when (val row = rows[position]) {
+                    is ModelPickerRow.Header -> {
+                        view.text = "${row.title}  (${row.count})"
+                        view.setTextColor(Ui.faint)
+                        view.textSize = 12f
+                        view.setTypeface(view.typeface, android.graphics.Typeface.BOLD)
+                        view.setPadding(Ui.dp(view, 16), Ui.dp(view, 14), Ui.dp(view, 16), Ui.dp(view, 4))
+                    }
+                    is ModelPickerRow.Model -> {
+                        view.text = (if (row.favourite) "★ " else "") + row.info.id
+                        view.setTextColor(
+                            if (row.info.id == model.text.toString().trim()) Ui.teal else Ui.ink,
+                        )
+                        view.textSize = 15f
+                        view.setTypeface(view.typeface, android.graphics.Typeface.NORMAL)
+                        view.setPadding(Ui.dp(view, 16), Ui.dp(view, 10), Ui.dp(view, 16), Ui.dp(view, 10))
+                    }
                 }
+                return view
+            }
+        }
+        fun refresh() {
+            rows = ModelGrouping.rows(models, favourites, filter.text.toString())
+            adapter.notifyDataSetChanged()
         }
         val list = android.widget.ListView(this).apply { this.adapter = adapter }
+        val hint = Ui.text(this, "Long-press a model to star it as a favourite.", 12f, Ui.faint)
+            .apply { setPadding(0, Ui.dp(this, 6), 0, 0) }
         val box = Ui.column(this).apply { setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), 0) }
         box.addView(filter, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        box.addView(hint)
         box.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, Ui.dp(this, 380)))
         val dialog = AlertDialog.Builder(this).setTitle("Models (${models.size})").setView(box)
             .setNegativeButton("Cancel", null).create()
         filter.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) {
-                val query = s?.toString().orEmpty().trim().lowercase()
-                visible.clear()
-                visible.addAll(models.filter { query.isEmpty() || it.id.lowercase().contains(query) || it.label.lowercase().contains(query) })
-                adapter.clear()
-                adapter.addAll(visible.map { it.id })
-                adapter.notifyDataSetChanged()
-            }
+            override fun afterTextChanged(s: android.text.Editable?) = refresh()
         })
         list.setOnItemClickListener { _, _, position, _ ->
-            visible.getOrNull(position)?.let { model.setText(it.id) }
-            modelStatus.setTextColor(Ui.muted)
-            modelStatus.text = "Model selected. Tap Save provider to keep it."
-            dialog.dismiss()
+            (rows.getOrNull(position) as? ModelPickerRow.Model)?.let {
+                model.setText(it.info.id)
+                modelStatus.setTextColor(Ui.muted)
+                modelStatus.text = "Model selected. Tap Save provider to keep it."
+                dialog.dismiss()
+            }
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val row = rows.getOrNull(position) as? ModelPickerRow.Model
+                ?: return@setOnItemLongClickListener false
+            val nowFavourite = store.toggleFavouriteModel(provider.id, row.info.id)
+            favourites = if (nowFavourite) favourites + row.info.id else favourites - row.info.id
+            provider = provider.copy(favouriteModels = favourites.toList())
+            refresh()
+            true
         }
         dialog.show()
     }

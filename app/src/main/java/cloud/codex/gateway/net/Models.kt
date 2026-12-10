@@ -13,7 +13,13 @@ data class GatewayMessage(
     val toolCallId: String? = null,
 )
 data class ToolDefinition(val name: String, val description: String, val parameters: JSONObject)
-data class GatewayReply(val message: GatewayMessage, val providerId: String, val raw: JSONObject)
+data class GatewayReply(
+    val message: GatewayMessage,
+    val providerId: String,
+    val raw: JSONObject,
+    /** Model that actually answered, as reported by the provider or the target. */
+    val model: String = "",
+)
 
 interface ChatTransport {
     fun send(

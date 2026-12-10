@@ -95,7 +95,9 @@ class GatewayRouterTest {
         r.send(s, hi, emptyList(), onFailover = { p, reason -> failovers.add("${p.id}: $reason") })
         assertEquals(listOf("slow", "fast"), fake.attempts)
         assertTrue(failovers.single().contains("slow provider"))
-        assertTrue(health.isCoolingDown("slow"))
+        // Health is per (provider, model) target now, so one model cooling
+        // down does not bench the provider's other models.
+        assertTrue(health.isCoolingDown(cloud.codex.gateway.data.RouteTarget("slow", "m-slow").key))
         // Next request goes straight to the healthy provider.
         fake.attempts.clear()
         r.send(s, hi, emptyList())

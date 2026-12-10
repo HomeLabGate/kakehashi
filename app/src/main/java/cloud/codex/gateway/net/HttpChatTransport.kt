@@ -52,7 +52,16 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) throw IOException("HTTP $status: ${errorMessage(responseText)}")
+            if (status !in 200..299) {
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(responseText),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
+            }
             val raw = JSONObject(responseText)
             if (config.protocol == Protocol.OPENAI) OpenAiCodec.parse(config.id, raw) else AnthropicCodec.parse(config.id, raw)
         } finally {
@@ -88,7 +97,14 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
             if (status !in 200..299) {
                 val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }.orEmpty()
-                throw IOException("HTTP $status: ${errorMessage(text)}")
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(text),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
             }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 ResponsesCodec.parseStream(config.id, reader.lineSequence())
