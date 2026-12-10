@@ -3,6 +3,7 @@ package cloud.codex.gateway.net
 import cloud.codex.gateway.data.GatewaySettings
 import cloud.codex.gateway.data.ProviderConfig
 import cloud.codex.gateway.data.RouteStrategy
+import cloud.codex.gateway.data.RouteTimeouts
 import java.io.IOException
 import java.net.SocketTimeoutException
 
@@ -13,6 +14,11 @@ import java.net.SocketTimeoutException
  * - FALLBACK / FASTEST / ROUND_ROBIN: build an order, put cooling-down providers
  *   last, skip rate-limited ones when another candidate exists, and fail over on
  *   any error, including connect and response timeouts.
+ *
+ * Streaming failover is only possible before the first token: once a text or
+ * tool-call delta has been delivered to the sink the answer belongs to that
+ * provider, and a later error is reported instead of switching mid-answer.
+ * A user cancellation likewise never fails over.
  */
 class GatewayRouter(
     private val transport: ChatTransport,
@@ -56,12 +62,15 @@ class GatewayRouter(
         tools: List<ToolDefinition>,
         onAttempt: (ProviderConfig) -> Unit = {},
         onFailover: (ProviderConfig, String) -> Unit = { _, _ -> },
+        sink: StreamSink = StreamSink.NONE,
+        cancellation: CallCancellation = CallCancellation(),
     ): GatewayReply {
         val timeouts = settings.timeouts.validated()
         val ordered = planInternal(settings, advance = true)
         val single = settings.strategy == RouteStrategy.SINGLE
         val failures = mutableListOf<String>()
         ordered.forEachIndexed { index, provider ->
+            cancellation.throwIfCancelled()
             val last = index == ordered.lastIndex
             if (single || last) {
                 rateLimiter.acquire(provider.id, provider.requestsPerMinute)
@@ -71,14 +80,43 @@ class GatewayRouter(
                 return@forEachIndexed
             }
             val started = clock()
+            var firstTokenAt: Long? = null
+            val trackingSink = object : StreamSink {
+                override fun onTextDelta(delta: String) {
+                    if (firstTokenAt == null) firstTokenAt = clock()
+                    sink.onTextDelta(delta)
+                }
+                override fun onToolCallDelta() {
+                    if (firstTokenAt == null) firstTokenAt = clock()
+                    sink.onToolCallDelta()
+                }
+            }
             try {
                 onAttempt(provider)
-                val reply = transport.send(provider, messages, tools, settings.proxy, timeouts)
-                health.recordSuccess(provider.id, clock() - started)
+                val reply = transport.sendStreaming(
+                    provider, messages, tools, settings.proxy, timeouts, trackingSink, cancellation,
+                )
+                cancellation.throwIfCancelled()
+                // Rank providers by time to first token when they streamed;
+                // that is what the user actually waits for.
+                val latency = (firstTokenAt ?: clock()) - started
+                health.recordSuccess(provider.id, latency)
                 return reply
+            } catch (error: StreamCancelledException) {
+                throw error
             } catch (error: Exception) {
-                val reason = describe(error, timeouts.responseMs)
+                if (cancellation.isCancelled) throw StreamCancelledException()
+                val reason = describe(error, timeouts)
                 health.recordFailure(provider.id, reason, if (single) 0 else timeouts.cooldownMs)
+                if (firstTokenAt != null) {
+                    // Part of the answer is already shown: never switch
+                    // provider mid-answer, surface the failure instead.
+                    throw IOException(
+                        "${provider.name}: $reason " +
+                            "(after streaming started; not switching provider)",
+                        error,
+                    )
+                }
                 failures.add("${provider.name}: $reason")
                 if (!last) onFailover(provider, reason)
             }
@@ -88,11 +126,17 @@ class GatewayRouter(
     }
 
     companion object {
-        fun describe(error: Exception, responseMs: Int): String = when {
+        fun describe(error: Exception, timeouts: RouteTimeouts): String = when {
+            error is FirstTokenTimeoutException ->
+                "no first token within ${formatSeconds(timeouts.firstTokenMs)} (slow provider)"
             error is SocketTimeoutException && error.message?.contains("connect", true) == true ->
                 "connection timed out"
-            error is SocketTimeoutException -> "no response within ${responseMs / 1000}s (slow provider)"
+            error is SocketTimeoutException ->
+                "no response within ${formatSeconds(timeouts.responseMs)} (slow provider)"
             else -> error.message ?: error.javaClass.simpleName
         }
+
+        private fun formatSeconds(ms: Int): String =
+            if (ms % 1000 == 0) "${ms / 1000}s" else "${ms}ms"
     }
 }

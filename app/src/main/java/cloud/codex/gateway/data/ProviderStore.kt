@@ -44,6 +44,7 @@ class ProviderStore(context: Context) {
                 connectMs = preferences.getInt(KEY_CONNECT_MS, RouteTimeouts().connectMs),
                 responseMs = preferences.getInt(KEY_RESPONSE_MS, RouteTimeouts().responseMs),
                 cooldownMs = preferences.getLong(KEY_COOLDOWN_MS, RouteTimeouts().cooldownMs),
+                firstTokenMs = preferences.getInt(KEY_FIRST_TOKEN_MS, RouteTimeouts().firstTokenMs),
             ).validated(),
         )
     }
@@ -105,6 +106,7 @@ class ProviderStore(context: Context) {
             .putInt(KEY_CONNECT_MS, safe.connectMs)
             .putInt(KEY_RESPONSE_MS, safe.responseMs)
             .putLong(KEY_COOLDOWN_MS, safe.cooldownMs)
+            .putInt(KEY_FIRST_TOKEN_MS, safe.firstTokenMs)
             .apply()
     }
     fun saveProxy(proxy: ProxyConfig) = preferences.edit()
@@ -125,7 +127,8 @@ class ProviderStore(context: Context) {
                 .put("requestsPerMinute", provider.requestsPerMinute)
                 .put("custom", provider.custom)
                 .put("authType", provider.authType.name)
-                .put("accountLabel", provider.accountLabel))
+                .put("accountLabel", provider.accountLabel)
+                .put("streaming", provider.streaming))
         }
         preferences.edit().putString(KEY_PROVIDERS, array.toString()).apply()
     }
@@ -142,6 +145,8 @@ class ProviderStore(context: Context) {
         authType = runCatching { AuthType.valueOf(optString("authType", "API_KEY")) }
             .getOrDefault(AuthType.API_KEY),
         accountLabel = optString("accountLabel"),
+        // Absent in provider JSON stored before streaming existed: default on.
+        streaming = optBoolean("streaming", true),
     )
 
     companion object {
@@ -153,5 +158,6 @@ class ProviderStore(context: Context) {
         private const val KEY_CONNECT_MS = "connect_timeout_ms"
         private const val KEY_RESPONSE_MS = "response_timeout_ms"
         private const val KEY_COOLDOWN_MS = "failure_cooldown_ms"
+        private const val KEY_FIRST_TOKEN_MS = "first_token_timeout_ms"
     }
 }

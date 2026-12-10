@@ -4,15 +4,26 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import cloud.codex.gateway.data.ProviderStore
+import cloud.codex.gateway.net.CallCancellation
 import cloud.codex.gateway.net.GatewayMessage
 import cloud.codex.gateway.net.GatewayRouter
 import cloud.codex.gateway.net.HttpChatTransport
+import cloud.codex.gateway.net.StreamCancelledException
+import cloud.codex.gateway.net.StreamSink
 import cloud.codex.gateway.tools.AgentTools
 import java.util.concurrent.Executors
 
 class AgentController(context: Context, private val listener: Listener) {
     interface Listener {
         fun onMessage(message: GatewayMessage, providerId: String = "")
+        /** Cumulative assistant text for the in-flight reply, as tokens arrive. */
+        fun onStreamDelta(providerId: String, cumulativeText: String) {}
+        /** The streamed reply finished; [message] is its final form. */
+        fun onStreamFinished(message: GatewayMessage, providerId: String) {
+            onMessage(message, providerId)
+        }
+        /** Streaming stopped or failed after partial text was shown. */
+        fun onStreamAborted(providerId: String, partialText: String) {}
         fun onToolStarted(name: String, arguments: String) {}
         /** Called on the agent thread before write/delete tools; block for UI. */
         fun onToolApproval(name: String, arguments: String): Boolean = true
@@ -30,6 +41,7 @@ class AgentController(context: Context, private val listener: Listener) {
     private val transcript = TranscriptSanitizer.sanitize(store.load()).toMutableList()
     @Volatile private var busy = false
     @Volatile private var stopRequested = false
+    @Volatile private var activeCall: CallCancellation? = null
 
     fun transcript(): List<GatewayMessage> = synchronized(transcript) { transcript.toList() }
     fun isBusy(): Boolean = busy
@@ -47,11 +59,15 @@ class AgentController(context: Context, private val listener: Listener) {
         executor.execute { runAgentLoop() }
     }
 
-    /** Stops between provider/tool rounds; an in-flight HTTP call finishes first. */
+    /**
+     * Stops now: disconnects the in-flight HTTP call instead of waiting for
+     * it, and prevents any further provider/tool rounds.
+     */
     fun requestStop() {
         if (busy) {
             stopRequested = true
-            emit { onStatus("Stopping after the current step…") }
+            activeCall?.cancel()
+            emit { onStatus("Stopping…") }
         }
     }
 
@@ -73,19 +89,54 @@ class AgentController(context: Context, private val listener: Listener) {
                     ),
                 ) + TranscriptSanitizer.sanitize(transcript())
                 emit { onStatus("Contacting provider…") }
-                val reply = router.send(
-                    settings,
-                    messages,
-                    tools.definitions(),
-                    onAttempt = { provider ->
-                        emit { onStatus("Trying ${provider.name} · ${provider.model}") }
-                    },
-                    onFailover = { provider, reason ->
-                        emit { onStatus("${provider.name}: $reason · switching provider") }
-                    },
-                )
+                val streamedText = StringBuilder()
+                var streamedProviderId = ""
+                val cancellation = CallCancellation()
+                activeCall = cancellation
+                val reply = try {
+                    router.send(
+                        settings,
+                        messages,
+                        tools.definitions(),
+                        onAttempt = { provider ->
+                            streamedProviderId = provider.id
+                            emit { onStatus("Trying ${provider.name} · ${provider.model}") }
+                        },
+                        onFailover = { provider, reason ->
+                            emit { onStatus("${provider.name}: $reason · switching provider") }
+                        },
+                        sink = object : StreamSink {
+                            override fun onTextDelta(delta: String) {
+                                val cumulative = synchronized(streamedText) {
+                                    streamedText.append(delta).toString()
+                                }
+                                val providerId = streamedProviderId
+                                emit { onStreamDelta(providerId, cumulative) }
+                            }
+                        },
+                        cancellation = cancellation,
+                    )
+                } catch (error: Exception) {
+                    // Keep whatever partial answer was already shown, so the
+                    // transcript matches the screen after a stop or a
+                    // mid-stream failure.
+                    val partial = synchronized(streamedText) { streamedText.toString() }
+                    if (partial.isNotBlank()) {
+                        synchronized(transcript) {
+                            transcript.add(GatewayMessage("assistant", partial))
+                        }
+                        val providerId = streamedProviderId
+                        emit { onStreamAborted(providerId, partial) }
+                    }
+                    throw error
+                } finally {
+                    if (activeCall === cancellation) activeCall = null
+                }
                 synchronized(transcript) { transcript.add(reply.message) }
-                if (reply.message.content.isNotBlank()) {
+                val shownText = synchronized(streamedText) { streamedText.toString() }
+                if (shownText.isNotEmpty()) {
+                    emit { onStreamFinished(reply.message, reply.providerId) }
+                } else if (reply.message.content.isNotBlank()) {
                     emit { onMessage(reply.message, reply.providerId) }
                 }
                 if (reply.message.toolCalls.isEmpty()) {
@@ -125,6 +176,9 @@ class AgentController(context: Context, private val listener: Listener) {
             synchronized(transcript) { transcript.add(warning) }
             persist()
             emit { onMessage(warning); onStatus("Stopped at the tool-round limit") }
+        } catch (error: StreamCancelledException) {
+            persist()
+            emit { onStatus("Stopped") }
         } catch (error: Exception) {
             persist()
             emit {
@@ -132,6 +186,7 @@ class AgentController(context: Context, private val listener: Listener) {
                 onMessage(GatewayMessage("error", error.message ?: "Unexpected error"))
             }
         } finally {
+            activeCall = null
             busy = false
             stopRequested = false
             emit { onBusyChanged(false) }
