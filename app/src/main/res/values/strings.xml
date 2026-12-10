@@ -63,6 +63,8 @@
     <string name="provider_setup_action">Set up a provider</string>
     <string name="provider_first_in_route">First in routing: %1$s</string>
     <string name="provider_round_robin">Routing: round robin</string>
+    <string name="provider_single">Single: %1$s · %2$s</string>
+    <string name="provider_fastest">Routing: fastest first</string>
     <string name="change_workspace">Change workspace: %1$s</string>
     <string name="workspace_menu">Workspace and routing</string>
     <string name="chat_menu">Chat options</string>

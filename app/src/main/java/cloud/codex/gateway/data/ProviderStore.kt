@@ -39,6 +39,12 @@ class ProviderStore(context: Context) {
             providers = providers,
             strategy = runCatching { RouteStrategy.valueOf(preferences.getString(KEY_STRATEGY, null) ?: "FALLBACK") }.getOrDefault(RouteStrategy.FALLBACK),
             proxy = ProxyConfig(preferences.getString(KEY_PROXY_HOST, "") ?: "", preferences.getInt(KEY_PROXY_PORT, 0)),
+            singleProviderId = preferences.getString(KEY_SINGLE_PROVIDER, "") ?: "",
+            timeouts = RouteTimeouts(
+                connectMs = preferences.getInt(KEY_CONNECT_MS, RouteTimeouts().connectMs),
+                responseMs = preferences.getInt(KEY_RESPONSE_MS, RouteTimeouts().responseMs),
+                cooldownMs = preferences.getLong(KEY_COOLDOWN_MS, RouteTimeouts().cooldownMs),
+            ).validated(),
         )
     }
 
@@ -90,6 +96,17 @@ class ProviderStore(context: Context) {
     }
 
     fun saveStrategy(strategy: RouteStrategy) = preferences.edit().putString(KEY_STRATEGY, strategy.name).apply()
+
+    fun saveRouting(strategy: RouteStrategy, singleProviderId: String, timeouts: RouteTimeouts) {
+        val safe = timeouts.validated()
+        preferences.edit()
+            .putString(KEY_STRATEGY, strategy.name)
+            .putString(KEY_SINGLE_PROVIDER, singleProviderId)
+            .putInt(KEY_CONNECT_MS, safe.connectMs)
+            .putInt(KEY_RESPONSE_MS, safe.responseMs)
+            .putLong(KEY_COOLDOWN_MS, safe.cooldownMs)
+            .apply()
+    }
     fun saveProxy(proxy: ProxyConfig) = preferences.edit()
         .putString(KEY_PROXY_HOST, proxy.host.trim())
         .putInt(KEY_PROXY_PORT, proxy.port)
@@ -132,5 +149,9 @@ class ProviderStore(context: Context) {
         private const val KEY_STRATEGY = "strategy"
         private const val KEY_PROXY_HOST = "proxy_host"
         private const val KEY_PROXY_PORT = "proxy_port"
+        private const val KEY_SINGLE_PROVIDER = "single_provider"
+        private const val KEY_CONNECT_MS = "connect_timeout_ms"
+        private const val KEY_RESPONSE_MS = "response_timeout_ms"
+        private const val KEY_COOLDOWN_MS = "failure_cooldown_ms"
     }
 }
