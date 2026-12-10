@@ -637,7 +637,7 @@ class MainActivity : Activity(), AgentController.Listener {
                     this,
                     when {
                         isError -> getString(R.string.error_title)
-                        providerId.isNotBlank() -> providerId
+                        providerId.isNotBlank() -> providerLabel(providerId)
                         else -> getString(R.string.assistant)
                     },
                     11f,
@@ -855,4 +855,9 @@ class MainActivity : Activity(), AgentController.Listener {
 
     companion object { private const val REQUEST_WORKSPACE = 42
         private const val REQUEST_VOICE = 43 }
+
+    /** Shows "Name · model" instead of the internal id (custom ids are UUIDs). */
+    private fun providerLabel(id: String): String =
+        ProviderStore(this).getSettings().providers.firstOrNull { it.id == id }
+            ?.let { "${it.name} · ${it.model}" } ?: id
 }
