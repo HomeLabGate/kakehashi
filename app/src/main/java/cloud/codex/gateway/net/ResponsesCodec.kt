@@ -100,7 +100,7 @@ object ResponsesCodec {
      * Parses an SSE stream. Success requires response.completed; failed,
      * incomplete, and interrupted streams throw with a safe message.
      */
-    fun parseStream(providerId: String, lines: Sequence<String>): GatewayReply {
+    fun parseStream(providerId: String, lines: Sequence<String>, sink: StreamSink = StreamSink.NONE): GatewayReply {
         val deltaText = StringBuilder()
         var completed: JSONObject? = null
         for (line in lines) {
@@ -110,7 +110,19 @@ object ResponsesCodec {
             if (data.isBlank() || data == "[DONE]") continue
             val event = runCatching { JSONObject(data) }.getOrNull() ?: continue
             when (event.optString("type")) {
-                "response.output_text.delta" -> deltaText.append(event.optString("delta"))
+                "response.output_text.delta" -> {
+                    val delta = event.optString("delta")
+                    if (delta.isNotEmpty()) {
+                        deltaText.append(delta)
+                        sink.onTextDelta(delta)
+                    }
+                }
+                "response.function_call_arguments.delta" -> sink.onToolCallDelta()
+                "response.output_item.added" -> {
+                    if (event.optJSONObject("item")?.optString("type") == "function_call") {
+                        sink.onToolCallDelta()
+                    }
+                }
                 "response.completed" -> completed = event.optJSONObject("response")
                 "response.failed", "response.incomplete", "error" -> {
                     val error = event.optJSONObject("response")?.optJSONObject("error")

@@ -27,6 +27,7 @@ class ProviderEditActivity : Activity() {
     private lateinit var apiKey: android.widget.EditText
     private lateinit var rate: android.widget.EditText
     private lateinit var enabled: CheckBox
+    private lateinit var streaming: CheckBox
     private lateinit var oauthStatus: android.widget.TextView
     private lateinit var modelStatus: android.widget.TextView
     private lateinit var catalog: ModelCatalog
@@ -62,6 +63,20 @@ class ProviderEditActivity : Activity() {
         root.addView(oauthStatus)
         addOAuthButtons(root)
         root.addView(enabled)
+        streaming = CheckBox(this).apply {
+            val chatGpt = provider.authType == AuthType.CHATGPT_OAUTH
+            text = if (chatGpt) {
+                "Stream replies (always on for ChatGPT)"
+            } else {
+                "Stream replies (turn off if this provider cannot stream)"
+            }
+            isChecked = chatGpt || provider.streaming
+            isEnabled = !chatGpt
+            setTextColor(Ui.ink)
+            textSize = 16f
+            buttonTintList = android.content.res.ColorStateList.valueOf(Ui.teal)
+        }
+        root.addView(streaming)
         name = addField(root, "Display name", provider.name)
         baseUrl = addField(root, "Base URL", provider.baseUrl)
         model = addField(root, "Model", provider.model)
@@ -302,6 +317,7 @@ class ProviderEditActivity : Activity() {
                 apiKey = apiKey.text.toString().trim(),
                 requestsPerMinute = rate.text.toString().toInt(),
                 enabled = enabled.isChecked,
+                streaming = streaming.isChecked,
             )
             store.saveProvider(updated)
             Toast.makeText(this, "Provider saved", Toast.LENGTH_SHORT).show()

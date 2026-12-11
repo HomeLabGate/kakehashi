@@ -22,6 +22,12 @@ data class ProviderConfig(
     val authType: AuthType = AuthType.API_KEY,
     val accountLabel: String = "",
     val connected: Boolean = false,
+    /**
+     * Stream replies token by token. Turn off for a provider that does not
+     * support SSE streaming; it then uses the plain request/response path.
+     * Stored provider JSON without this field defaults to streaming on.
+     */
+    val streaming: Boolean = true,
 )
 
 data class ProxyConfig(val host: String = "", val port: Int = 0) {
@@ -33,13 +39,25 @@ data class RouteTimeouts(
     val connectMs: Int = 10_000,
     val responseMs: Int = 60_000,
     val cooldownMs: Long = 60_000,
+    /**
+     * Streaming only: abort an attempt that has produced no token (first
+     * text or tool-call delta) within this long, so the router can fail
+     * over before anything was shown. Once a token has arrived this no
+     * longer applies and [responseMs] is the gap limit between events.
+     */
+    val firstTokenMs: Int = 30_000,
 ) {
-    fun validated(): RouteTimeouts = copy(
-        connectMs = connectMs.coerceIn(MIN_MS, 120_000),
-        responseMs = responseMs.coerceIn(MIN_MS, 600_000),
-        cooldownMs = cooldownMs.coerceIn(0, 3_600_000),
-    )
-    companion object { const val MIN_MS = 1_000 }
+    fun validated(): RouteTimeouts {
+        val response = responseMs.coerceIn(MIN_MS, 600_000)
+        return copy(
+            connectMs = connectMs.coerceIn(MIN_MS, 120_000),
+            responseMs = response,
+            cooldownMs = cooldownMs.coerceIn(0, 3_600_000),
+            // A first token later than the whole-response limit is meaningless.
+            firstTokenMs = firstTokenMs.coerceIn(MIN_FIRST_TOKEN_MS, response),
+        )
+    }
+    companion object { const val MIN_MS = 1_000; const val MIN_FIRST_TOKEN_MS = 100 }
 }
 
 data class GatewaySettings(

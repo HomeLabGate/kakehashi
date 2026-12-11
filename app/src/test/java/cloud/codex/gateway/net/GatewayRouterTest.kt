@@ -142,6 +142,30 @@ class GatewayRouterTest {
         assertEquals(listOf("a", "b"), fake.attempts)
     }
 
+    @Test fun `cancellation never fails over`() {
+        val fake = Fake()
+        val cancellation = CallCancellation()
+        cancellation.cancel()
+        try {
+            router(fake).send(
+                settings(RouteStrategy.FALLBACK, provider("a"), provider("b")),
+                hi, emptyList(), cancellation = cancellation,
+            )
+            fail("expected cancellation")
+        } catch (error: StreamCancelledException) {
+            // expected
+        }
+        assertEquals(emptyList<String>(), fake.attempts)
+    }
+
+    @Test fun `first token timeout is described for failover`() {
+        val reason = GatewayRouter.describe(
+            FirstTokenTimeoutException(30_000),
+            RouteTimeouts(firstTokenMs = 30_000),
+        )
+        assertTrue(reason.contains("no first token within 30s"))
+    }
+
     @Test fun `no enabled providers is an error`() {
         try {
             router(Fake()).send(settings(RouteStrategy.FALLBACK, provider("a", false)), hi, emptyList())

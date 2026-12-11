@@ -32,6 +32,7 @@ class SettingsActivity : Activity() {
     private lateinit var connectTimeout: android.widget.EditText
     private lateinit var responseTimeout: android.widget.EditText
     private lateinit var cooldown: android.widget.EditText
+    private lateinit var firstTokenTimeout: android.widget.EditText
     private var providerIds: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,7 +64,8 @@ class SettingsActivity : Activity() {
         connectTimeout = Ui.input(this, "Connect timeout, e.g. 10").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         responseTimeout = Ui.input(this, "Slow-response timeout, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         cooldown = Ui.input(this, "Skip a failed provider for, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        listOf("Connect timeout" to connectTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown).forEach { (label, field) ->
+        firstTokenTimeout = Ui.input(this, "First-token timeout, e.g. 30").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        listOf("Connect timeout" to connectTimeout, "First-token timeout (streaming: no token yet → next provider)" to firstTokenTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown).forEach { (label, field) ->
             timeoutBox.addView(Ui.text(this, label, 12f, Ui.faint).apply { setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2)) })
             timeoutBox.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -109,6 +111,7 @@ class SettingsActivity : Activity() {
         connectTimeout.setText((settings.timeouts.connectMs / 1000).toString())
         responseTimeout.setText((settings.timeouts.responseMs / 1000).toString())
         cooldown.setText((settings.timeouts.cooldownMs / 1000).toString())
+        firstTokenTimeout.setText((settings.timeouts.firstTokenMs / 1000).toString())
         updateStrategyUi()
         proxyHost.setText(settings.proxy.host)
         proxyPort.setText(if (settings.proxy.port == 0) "" else settings.proxy.port.toString())
@@ -155,6 +158,7 @@ class SettingsActivity : Activity() {
             connectMs = (connectTimeout.text.toString().toIntOrNull() ?: 10) * 1000,
             responseMs = (responseTimeout.text.toString().toIntOrNull() ?: 60) * 1000,
             cooldownMs = (cooldown.text.toString().toLongOrNull() ?: 60) * 1000,
+            firstTokenMs = (firstTokenTimeout.text.toString().toIntOrNull() ?: 30) * 1000,
         )
         store.saveRouting(chosen, singleId, timeouts)
         store.saveProxy(ProxyConfig(host, port))
