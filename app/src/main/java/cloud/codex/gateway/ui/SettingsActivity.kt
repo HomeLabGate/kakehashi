@@ -29,11 +29,15 @@ import cloud.codex.gateway.data.UsageStore
 import cloud.codex.gateway.net.HealthCheckManager
 import cloud.codex.gateway.net.LocalEndpointManager
 import cloud.codex.gateway.net.ProviderHealth
+import cloud.codex.gateway.integration.ApprovedCallerStore
+import cloud.codex.gateway.integration.CallerIdentityResolver
 import cloud.codex.gateway.tools.WorkspaceTools
 
 class SettingsActivity : Activity() {
     private lateinit var store: ProviderStore
     private lateinit var providers: LinearLayout
+    private lateinit var approvedCallers: LinearLayout
+    private lateinit var callerStore: ApprovedCallerStore
     private lateinit var strategy: Spinner
     private lateinit var proxyHost: android.widget.EditText
     private lateinit var proxyPort: android.widget.EditText
@@ -58,6 +62,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ProviderStore(this)
+        callerStore = ApprovedCallerStore(this)
         val root = Ui.column(this).apply {
             setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 28))
         }
@@ -167,6 +172,10 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         })
         root.addView(localButtons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
+        root.addView(Ui.text(this, "Paired apps", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8)) })
+        root.addView(Ui.text(this, "Apps you approved to use Kakehashi through the integration service. Revoking takes effect on their next request.", 13f, Ui.muted).apply { setPadding(0, 0, 0, Ui.dp(this, 10)) })
+        approvedCallers = Ui.column(this)
+        root.addView(approvedCallers)
         root.addView(Ui.text(this, "Local endpoints: for Ollama on an emulator host, use 10.0.2.2. On a physical phone, use the computer's LAN address and allow cleartext/local network access.", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 16), 0, 0) })
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
@@ -197,6 +206,7 @@ class SettingsActivity : Activity() {
         proxyHost.setText(settings.proxy.host)
         proxyPort.setText(if (settings.proxy.port == 0) "" else settings.proxy.port.toString())
         renderProviders(settings.providers)
+        renderApprovedCallers()
         refreshStagingStatus()
     }
 
@@ -244,6 +254,32 @@ class SettingsActivity : Activity() {
             "Staging folder: ${tools.stagingLabel()}"
         }
         stagingStatus.setTextColor(if (problem == null) Ui.teal else Ui.danger)
+    }
+
+    private fun renderApprovedCallers() {
+        approvedCallers.removeAllViews()
+        val records = callerStore.records()
+        if (records.isEmpty()) {
+            approvedCallers.addView(Ui.text(this, "No paired apps yet.", 14f, Ui.muted))
+            return
+        }
+        records.forEach { record ->
+            val card = Ui.card(this)
+            card.addView(Ui.text(this, record.caller.packageName, 16f, bold = true))
+            val capabilities = record.caller.capabilities
+                .sortedBy { it.wireName }
+                .joinToString(", ") { it.wireName }
+            card.addView(Ui.text(this, capabilities, 13f, Ui.muted).apply { setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4)) })
+            card.addView(Ui.text(this, CallerIdentityResolver.formatFingerprint(record.caller.certSha256), 11f, Ui.muted).apply { setPadding(0, 0, 0, Ui.dp(this, 8)) })
+            card.addView(Ui.button(this, "Revoke").apply {
+                setOnClickListener {
+                    callerStore.revoke(record.caller.packageName, record.caller.certSha256)
+                    Toast.makeText(this@SettingsActivity, "Revoked ${record.caller.packageName}", Toast.LENGTH_SHORT).show()
+                    renderApprovedCallers()
+                }
+            })
+            approvedCallers.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = Ui.dp(this@SettingsActivity, 10) })
+        }
     }
 
     private fun renderProviders(items: List<ProviderConfig>) {

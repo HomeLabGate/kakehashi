@@ -30,6 +30,12 @@ executable form on this side, mirrored in Nagisumi's `:core:contracts`.
    settings with last-used time, and revocable at any time. Every request
    re-checks package and certificate; revocation takes effect on the next
    request. Debug and release builds pair separately.
+4. The pairing intent may carry requested capability wire names in the
+   `app.nagisumi.kakehashi.extra.CAPABILITIES` StringArrayList extra. They are
+   shown to the user and only what is shown can be granted; with no extra,
+   only `status` is requested. Identity never comes from extras: the
+   pairing screen trusts only `getCallingPackage()`, so callers must use
+   `startActivityForResult`.
 
 ## Requests
 
@@ -71,7 +77,7 @@ base URLs, or keys.
 Errors set `ok: false` and a typed `error` code: `PAIRING_REQUIRED`,
 `CAPABILITY_DENIED`, `UNSUPPORTED_PROTOCOL`, `INVALID_REQUEST`,
 `TOO_LARGE`, `RATE_LIMITED`, `NO_PROVIDER`, `PROVIDER_ERROR`, `TIMEOUT`,
-`CANCELLED`. Raw provider error bodies are not forwarded.
+`CANCELLED`, `NOT_IMPLEMENTED`. Raw provider error bodies are not forwarded.
 
 ## Rules
 
@@ -82,3 +88,11 @@ Errors set `ok: false` and a typed `error` code: `PAIRING_REQUIRED`,
   (caller, capability, provider, latency, outcome), never content.
 - Chat and rewrite run with tools disabled. Tool use remains an in-app,
   user-visible activity.
+
+## Phase 1a implementation status
+
+The integration service, approved-caller store, pairing screen, and
+settings revoke list are implemented. Only `status` returns data; granted
+`chat` and `rewrite` requests pass pairing and policy checks and then
+return `NOT_IMPLEMENTED` until Phase 2 wires them to the gateway router
+with tools disabled.
