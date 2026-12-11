@@ -90,6 +90,9 @@ class GatewayRouter(
                     if (firstTokenAt == null) firstTokenAt = clock()
                     sink.onToolCallDelta()
                 }
+                // Not a first token (nothing shown), so firstTokenAt stays
+                // unset; just pass the sign of life on to the caller.
+                override fun onReasoningDelta() = sink.onReasoningDelta()
             }
             try {
                 onAttempt(provider)
