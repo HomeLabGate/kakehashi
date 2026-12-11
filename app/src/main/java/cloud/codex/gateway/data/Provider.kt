@@ -1,7 +1,12 @@
 package cloud.codex.gateway.data
 
 enum class Protocol { OPENAI, ANTHROPIC }
-enum class RouteStrategy { FALLBACK, ROUND_ROBIN }
+/**
+ * SINGLE: one chosen provider, never cycles. FALLBACK: priority order with failover.
+ * FASTEST: lowest measured latency first, with failover. ROUND_ROBIN: rotate the
+ * starting provider per request, with failover.
+ */
+enum class RouteStrategy { SINGLE, FALLBACK, FASTEST, ROUND_ROBIN }
 enum class AuthType { API_KEY, CHATGPT_OAUTH, OPENROUTER_OAUTH }
 
 data class ProviderConfig(
@@ -23,11 +28,35 @@ data class ProxyConfig(val host: String = "", val port: Int = 0) {
     val enabled: Boolean get() = host.isNotBlank() && port in 1..65535
 }
 
+/** Per-attempt limits. A provider that exceeds them is skipped in failover modes. */
+data class RouteTimeouts(
+    val connectMs: Int = 10_000,
+    val responseMs: Int = 60_000,
+    val cooldownMs: Long = 60_000,
+) {
+    fun validated(): RouteTimeouts = copy(
+        connectMs = connectMs.coerceIn(MIN_MS, 120_000),
+        responseMs = responseMs.coerceIn(MIN_MS, 600_000),
+        cooldownMs = cooldownMs.coerceIn(0, 3_600_000),
+    )
+    companion object { const val MIN_MS = 1_000 }
+}
+
 data class GatewaySettings(
     val providers: List<ProviderConfig>,
     val strategy: RouteStrategy = RouteStrategy.FALLBACK,
     val proxy: ProxyConfig = ProxyConfig(),
-)
+    val singleProviderId: String = "",
+    val timeouts: RouteTimeouts = RouteTimeouts(),
+) {
+    /** The provider Single mode uses: the chosen one, else the first enabled one. */
+    fun singleProvider(): ProviderConfig? =
+        providers.firstOrNull { it.id == singleProviderId } ?: providers.firstOrNull { it.enabled }
+
+    /** True when a chat request has at least one provider to try. */
+    fun hasRoute(): Boolean =
+        if (strategy == RouteStrategy.SINGLE) singleProvider() != null else providers.any { it.enabled }
+}
 
 object ProviderPresets {
     fun defaults(): List<ProviderConfig> = listOf(

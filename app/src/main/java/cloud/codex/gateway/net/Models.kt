@@ -2,6 +2,7 @@ package cloud.codex.gateway.net
 
 import cloud.codex.gateway.data.ProviderConfig
 import cloud.codex.gateway.data.ProxyConfig
+import cloud.codex.gateway.data.RouteTimeouts
 import org.json.JSONObject
 
 data class ToolCall(val id: String, val name: String, val argumentsJson: String)
@@ -20,5 +21,6 @@ interface ChatTransport {
         messages: List<GatewayMessage>,
         tools: List<ToolDefinition>,
         proxy: ProxyConfig,
+        timeouts: RouteTimeouts = RouteTimeouts(),
     ): GatewayReply
 }

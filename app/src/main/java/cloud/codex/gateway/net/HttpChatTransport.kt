@@ -6,6 +6,7 @@ import cloud.codex.gateway.data.Protocol
 import cloud.codex.gateway.oauth.OAuthManager
 import cloud.codex.gateway.data.ProviderConfig
 import cloud.codex.gateway.data.ProxyConfig
+import cloud.codex.gateway.data.RouteTimeouts
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -20,9 +21,10 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
         messages: List<GatewayMessage>,
         tools: List<ToolDefinition>,
         proxy: ProxyConfig,
+        timeouts: RouteTimeouts,
     ): GatewayReply {
         if (config.authType == AuthType.CHATGPT_OAUTH) {
-            return sendResponses(config, messages, tools)
+            return sendResponses(config, messages, tools, timeouts)
         }
         val path = if (config.protocol == Protocol.OPENAI) "/chat/completions" else "/v1/messages"
         val body = if (config.protocol == Protocol.OPENAI) {
@@ -33,8 +35,10 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
         val connection = open(URL(config.baseUrl.trimEnd('/') + path), proxy)
         return try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 25_000
-            connection.readTimeout = 120_000
+            connection.connectTimeout = timeouts.connectMs
+            // Non-streaming: the first byte arrives when the reply is ready, so this
+            // is the "slow provider" threshold the router fails over on.
+            connection.readTimeout = timeouts.responseMs
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
             if (config.protocol == Protocol.ANTHROPIC) {
@@ -60,6 +64,7 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
         config: ProviderConfig,
         messages: List<GatewayMessage>,
         tools: List<ToolDefinition>,
+        timeouts: RouteTimeouts,
     ): GatewayReply {
         require(config.model.isNotBlank()) {
             "Choose a ChatGPT model in Settings after connecting"
@@ -69,8 +74,9 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
         val connection = open(URL("https://api.openai.com/v1/responses"), ProxyConfig())
         return try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 25_000
-            connection.readTimeout = 180_000
+            connection.connectTimeout = timeouts.connectMs
+            // Streaming: a gap longer than this between events counts as slow.
+            connection.readTimeout = timeouts.responseMs
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "text/event-stream")
             connection.setRequestProperty("Authorization", "Bearer $accessToken")
