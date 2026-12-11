@@ -100,7 +100,7 @@ object ResponsesCodec {
      * Parses an SSE stream. Success requires response.completed; failed,
      * incomplete, and interrupted streams throw with a safe message.
      */
-    fun parseStream(providerId: String, lines: Sequence<String>): GatewayReply {
+    fun parseStream(providerId: String, lines: Sequence<String>, sink: StreamSink = StreamSink.NONE): GatewayReply {
         val deltaText = StringBuilder()
         var completed: JSONObject? = null
         for (line in lines) {
@@ -110,7 +110,26 @@ object ResponsesCodec {
             if (data.isBlank() || data == "[DONE]") continue
             val event = runCatching { JSONObject(data) }.getOrNull() ?: continue
             when (event.optString("type")) {
-                "response.output_text.delta" -> deltaText.append(event.optString("delta"))
+                "response.output_text.delta" -> {
+                    val delta = event.optString("delta")
+                    if (delta.isNotEmpty()) {
+                        deltaText.append(delta)
+                        sink.onTextDelta(delta)
+                    }
+                }
+                "response.function_call_arguments.delta" -> sink.onToolCallDelta()
+                // Reasoning summary/text: not shown, but a sign of life that
+                // refreshes the first-token deadline.
+                "response.reasoning_summary_text.delta",
+                "response.reasoning_text.delta" -> {
+                    if (event.optString("delta").isNotEmpty()) sink.onReasoningDelta()
+                }
+                "response.output_item.added" -> {
+                    when (event.optJSONObject("item")?.optString("type")) {
+                        "function_call" -> sink.onToolCallDelta()
+                        "reasoning" -> sink.onReasoningDelta()
+                    }
+                }
                 "response.completed" -> completed = event.optJSONObject("response")
                 "response.failed", "response.incomplete", "error" -> {
                     val error = event.optJSONObject("response")?.optJSONObject("error")

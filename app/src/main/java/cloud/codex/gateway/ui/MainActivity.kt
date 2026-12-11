@@ -58,6 +58,11 @@ class MainActivity : Activity(), AgentController.Listener {
     private lateinit var runRows: LinearLayout
     private val toolRuns = mutableMapOf<String, ToolRun>()
     private var runFilter = ToolRunFilter.ALL
+    // In-flight streamed reply: one bubble updated in place, coalesced so a
+    // fast token stream does not relayout on every token.
+    private var streamingBody: TextView? = null
+    private var streamingPendingText: String? = null
+    private var streamingUpdateScheduled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -605,6 +610,8 @@ class MainActivity : Activity(), AgentController.Listener {
         if (agent.isBusy()) return
         agent.newConversation()
         messages.removeAllViews()
+        streamingBody = null
+        streamingPendingText = null
         runningTools.clear()
         toolRuns.clear()
         resetActivity()
@@ -614,11 +621,59 @@ class MainActivity : Activity(), AgentController.Listener {
         refreshContext()
     }
 
-    override fun onMessage(message: GatewayMessage, providerId: String) =
+    override fun onMessage(message: GatewayMessage, providerId: String) {
         addMessage(message, providerId)
+    }
 
-    private fun addMessage(message: GatewayMessage, providerId: String) {
-        if (message.content.isBlank()) return
+    override fun onStreamDelta(providerId: String, cumulativeText: String) {
+        if (streamingBody == null) {
+            streamingBody = addMessage(GatewayMessage("assistant", cumulativeText), providerId)
+            streamingPendingText = null
+            return
+        }
+        streamingPendingText = cumulativeText
+        if (!streamingUpdateScheduled) {
+            streamingUpdateScheduled = true
+            messages.postDelayed({
+                streamingUpdateScheduled = false
+                applyPendingStreamText()
+            }, STREAM_UPDATE_MS)
+        }
+    }
+
+    override fun onStreamFinished(message: GatewayMessage, providerId: String) {
+        val body = streamingBody
+        streamingBody = null
+        streamingPendingText = null
+        if (body == null) {
+            addMessage(message, providerId)
+        } else if (message.content.isBlank()) {
+            (body.parent?.parent as? View)?.let { messages.removeView(it) }
+        } else {
+            body.text = message.content
+            scrollToBottom()
+        }
+    }
+
+    override fun onStreamAborted(providerId: String, partialText: String) {
+        // Keep the partial answer on screen exactly as it was shown.
+        applyPendingStreamText()
+        streamingBody = null
+        streamingPendingText = null
+    }
+
+    private fun applyPendingStreamText() {
+        val pending = streamingPendingText ?: return
+        streamingPendingText = null
+        streamingBody?.let {
+            it.text = pending
+            scrollToBottom()
+        }
+    }
+
+    /** Adds a message bubble and returns its body view, for streaming updates. */
+    private fun addMessage(message: GatewayMessage, providerId: String): TextView? {
+        if (message.content.isBlank()) return null
         val isUser = message.role == "user"
         val isError = message.role == "error"
         val bubble = Ui.column(this).apply {
@@ -646,17 +701,16 @@ class MainActivity : Activity(), AgentController.Listener {
                 ),
             )
         }
-        bubble.addView(
-            Ui.text(
-                this,
-                message.content,
-                16f,
-                Ui.ink,
-            ).apply {
-                setTextIsSelectable(true)
-                if (!isUser) setPadding(0, Ui.dp(this, 4), 0, 0)
-            },
-        )
+        val body = Ui.text(
+            this,
+            message.content,
+            16f,
+            Ui.ink,
+        ).apply {
+            setTextIsSelectable(true)
+            if (!isUser) setPadding(0, Ui.dp(this, 4), 0, 0)
+        }
+        bubble.addView(body)
         val row = Ui.row(this).apply {
             gravity = if (isUser) Gravity.END else Gravity.START
         }
@@ -675,6 +729,7 @@ class MainActivity : Activity(), AgentController.Listener {
             },
         )
         scrollToBottom()
+        return body
     }
 
     override fun onToolApproval(name: String, arguments: String): Boolean {
@@ -854,7 +909,8 @@ class MainActivity : Activity(), AgentController.Listener {
     }
 
     companion object { private const val REQUEST_WORKSPACE = 42
-        private const val REQUEST_VOICE = 43 }
+        private const val REQUEST_VOICE = 43
+        private const val STREAM_UPDATE_MS = 50L }
 
     /** Shows "Name · model" instead of the internal id (custom ids are UUIDs). */
     private fun providerLabel(id: String): String =

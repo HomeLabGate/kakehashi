@@ -65,7 +65,7 @@ Alternatively, copy `app-debug.apk` to the phone and open it. Android will ask p
 - The workspace is limited to the granted document tree. Absolute paths, `..`, and other path traversal forms are rejected.
 - Text reads are limited to 256 KiB, writes to 1 MiB, listings to 200 entries, and web responses to roughly 512 KiB.
 - Tool results and web pages are treated as untrusted content in the system prompt. Do not paste credentials into chat or workspace files sent to a provider.
-- Chat responses are non-streaming. Long model requests can take up to two minutes per provider attempt. The agent stops after ten tool rounds to avoid unattended loops.
+- Chat responses stream token by token (per-provider toggle in Edit provider for endpoints that cannot stream). If no first token arrives within the first-token timeout (Settings → Routing, 30 s by default), the attempt is aborted and failover modes switch provider; reasoning/thinking deltas count as signs of life and refresh that deadline, so a model that is still thinking is not failed over, though a full silent window before anything is shown still fails over; once a token has been shown the answer never switches mid-stream. Stop disconnects the in-flight request. The agent stops after ten tool rounds to avoid unattended loops.
 - The optional proxy supports HTTP CONNECT-style proxying through `HttpURLConnection`; proxy authentication and SOCKS are not included.
 - Provider models change over time. Edit the model name if a preset is no longer available from that provider.
 
