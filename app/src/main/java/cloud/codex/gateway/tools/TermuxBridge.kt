@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -16,17 +15,23 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Bridge to Termux via its `com.termux.RUN_COMMAND` intent.
  *
- * This is the sandboxed command route that needs no new runtime
- * dependency: the command runs in Termux's own app context, in a mirror
- * of the SAF workspace (see [WorkspaceTools]), never in Kakehashi's
- * process. It only works when the user has set Termux up for it:
+ * This is the command route that needs no new runtime dependency: the
+ * command runs in Termux's own app context, never in Kakehashi's
+ * process, starting in a staging copy of the SAF workspace (see
+ * [WorkspaceTools] and [StagingRules]). The staging folder only sets
+ * the working directory; it does not confine the command, which can do
+ * anything Termux can: read and write whatever Termux's storage access
+ * reaches, use the network, and change Termux's own files. It only
+ * works when the user has set Termux up for it:
  *
  * 1. Termux >= 0.109 installed (result extras need that version).
  * 2. `allow-external-apps = true` in `~/.termux/termux.properties`.
  * 3. The `com.termux.permission.RUN_COMMAND` permission granted to
  *    Kakehashi in Android Settings (declared in the manifest).
- * 4. Termux storage access, so it can reach the workspace mirror in
- *    app-specific external storage.
+ * 4. Termux storage access (`termux-setup-storage`), and a shared
+ *    staging folder picked in Settings that Termux can read and write.
+ *    App-specific external storage (`Android/data/<app>/...`) does not
+ *    work: since Android 11 other apps cannot read it.
  *
  * Every run still needs the user's per-call approval in the chat; this
  * class only dispatches a command the user already approved. A `timeout`
@@ -71,15 +76,19 @@ class TermuxBridge(private val context: Context) {
     }
 
     /**
-     * Runs [command] with bash in [workDir] (the workspace mirror) and
-     * blocks the calling (agent) thread until Termux reports back or the
-     * timeout plus a grace period passes.
+     * Runs [command] with bash starting in [workDirPath] (the staging
+     * copy of the workspace, as a real shared-storage path Termux can
+     * reach) and blocks the calling (agent) thread until Termux reports
+     * back or the timeout plus a grace period passes. The path is only
+     * the working directory; the command is not confined to it.
      */
-    fun run(command: String, workDir: File, timeoutSeconds: Int): Result {
+    fun run(command: String, workDirPath: String, timeoutSeconds: Int): Result {
         val safeCommand = CommandRules.validateCommand(command)
         val timeout = CommandRules.clampTimeout(timeoutSeconds)
         unavailableReason()?.let { throw IllegalStateException(it) }
-        check(workDir.isDirectory) { "Workspace mirror is missing" }
+        require(workDirPath.startsWith("/storage/")) {
+            "Staging folder is not a shared-storage path: $workDirPath"
+        }
 
         val executionId = NEXT_EXECUTION_ID.incrementAndGet()
         val pending = PendingResult()
@@ -111,7 +120,7 @@ class TermuxBridge(private val context: Context) {
                         "$TERMUX_PREFIX/bin/bash", "-c", safeCommand,
                     ),
                 )
-                putExtra(EXTRA_WORKDIR, workDir.absolutePath)
+                putExtra(EXTRA_WORKDIR, workDirPath)
                 putExtra(EXTRA_BACKGROUND, true)
                 putExtra(EXTRA_COMMAND_LABEL, "Kakehashi workspace command")
                 putExtra(EXTRA_PENDING_INTENT, pendingIntent)

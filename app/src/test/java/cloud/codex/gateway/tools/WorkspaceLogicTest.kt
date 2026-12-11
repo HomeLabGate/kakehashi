@@ -2,6 +2,7 @@ package cloud.codex.gateway.tools
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -228,5 +229,56 @@ class WorkspaceLogicTest {
             SnapshotRules.pruneIds(metas, maxCount = 50, maxTotalBytes = 1),
         )
         assertTrue(SnapshotRules.pruneIds(metas.take(1), maxCount = 50, maxTotalBytes = 1).isEmpty())
+    }
+
+    // -- Staging folder ---------------------------------------------------
+
+    @Test fun `staging path maps primary and removable volumes`() {
+        assertEquals(
+            "/storage/emulated/0/Documents/Kakehashi",
+            StagingRules.sharedStoragePath("primary:Documents/Kakehashi"),
+        )
+        assertEquals("/storage/emulated/0", StagingRules.sharedStoragePath("primary:"))
+        assertEquals(
+            "/storage/1234-5678/Backups",
+            StagingRules.sharedStoragePath("1234-5678:Backups"),
+        )
+        assertEquals(
+            "/storage/emulated/0/Documents/Kakehashi/kakehashi-workspace",
+            StagingRules.stagingWorkDir("/storage/emulated/0/Documents/Kakehashi"),
+        )
+    }
+
+    @Test fun `staging path rejects app-specific and unsafe folders`() {
+        // Termux cannot read other apps' Android/data or Android/obb
+        // folders since Android 11.
+        assertNull(StagingRules.sharedStoragePath("primary:Android/data/cloud.codex.gateway/files"))
+        assertNull(StagingRules.sharedStoragePath("primary:android/DATA/com.termux"))
+        assertNull(StagingRules.sharedStoragePath("primary:Android/obb/com.termux"))
+        assertNull(StagingRules.sharedStoragePath("primary:Documents/../Android/data/x"))
+        assertNull(StagingRules.sharedStoragePath("primary:Documents//Kakehashi"))
+        assertNull(StagingRules.sharedStoragePath("primary:Documents\\Kakehashi"))
+        assertNull(StagingRules.sharedStoragePath("Documents/Kakehashi"))
+        assertNull(StagingRules.sharedStoragePath(":Documents/Kakehashi"))
+        assertNull(StagingRules.sharedStoragePath(""))
+    }
+
+    @Test fun `staging folder must not overlap the workspace`() {
+        val staging = "/storage/emulated/0/Documents/Kakehashi"
+        assertTrue(StagingRules.pathsOverlap(staging, staging))
+        assertTrue(StagingRules.pathsOverlap("$staging/inner", staging))
+        assertTrue(StagingRules.pathsOverlap(staging, "$staging/inner"))
+        assertFalse(
+            StagingRules.pathsOverlap(
+                staging,
+                "/storage/emulated/0/Documents/Workspace",
+            ),
+        )
+        assertFalse(
+            StagingRules.pathsOverlap(
+                "/storage/emulated/0/Documents/Kakehashi2",
+                staging,
+            ),
+        )
     }
 }

@@ -21,9 +21,10 @@ object SystemPrompt {
             to create files, move_file/copy_file/make_dir to organize, and delete_file
             only when the user asked for a deletion. Every write is snapshotted first;
             undo_snapshot reverts a run when the user asks. run_command runs a shell
-            command in Termux against a workspace mirror and needs the user's approval
-            every time, so only use it when a command is genuinely needed and explain
-            what it will do.
+            command in Termux against a staged copy of the workspace and needs the
+            user's approval every time, so only use it when a command is genuinely
+            needed and explain what it will do. The staging folder only sets the
+            working directory; the command runs with Termux's full access.
             """.trimIndent()
         } else {
             """

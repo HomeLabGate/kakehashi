@@ -5,9 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import cloud.codex.gateway.net.ToolDefinition
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.InputStream
-import java.nio.file.Files
 import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +29,79 @@ class WorkspaceTools(private val context: Context) {
 
     fun setWorkspace(uri: Uri) = preferences.edit().putString("tree_uri", uri.toString()).apply()
     fun workspaceUri(): Uri? = preferences.getString("tree_uri", null)?.let(Uri::parse)
+
+    /**
+     * Shared folder the user picked for `run_command` staging (see
+     * [StagingRules]). Persisted separately from the workspace; the
+     * workspace copy lives in a subfolder of it that is cleared per run.
+     */
+    fun setStagingFolder(uri: Uri) =
+        preferences.edit().putString("staging_tree_uri", uri.toString()).apply()
+
+    fun clearStagingFolder() = preferences.edit().remove("staging_tree_uri").apply()
+
+    fun stagingUri(): Uri? =
+        preferences.getString("staging_tree_uri", null)?.let(Uri::parse)
+
+    fun stagingLabel(): String =
+        stagingUri()?.let { labelFor(it) } ?: "No staging folder selected"
+
+    /**
+     * Null when [uri] (default: the saved staging folder) is usable for
+     * `run_command`, otherwise a setup explanation. Checks the persisted
+     * SAF grant, that the folder is plain shared storage Termux can
+     * reach (not `Android/data`, not a cloud provider), and that it
+     * does not overlap the workspace.
+     */
+    fun stagingProblem(
+        uri: Uri? = stagingUri(),
+        checkGrant: Boolean = true,
+    ): String? {
+        if (uri == null) return STAGING_SETUP
+        // checkGrant is false while the user is still picking the folder,
+        // before the persistable permission has been taken.
+        val granted = !checkGrant ||
+            resolver.persistedUriPermissions.any { permission ->
+                permission.uri == uri && permission.isReadPermission &&
+                    permission.isWritePermission
+            }
+        if (!granted) {
+            return "Kakehashi no longer has access to the staging folder. " +
+                "Pick it again in Settings > Termux commands."
+        }
+        if (uri.authority != StagingRules.EXTERNAL_STORAGE_AUTHORITY) {
+            return "The staging folder must be a local shared-storage folder " +
+                "(for example Documents/Kakehashi) that Termux can also " +
+                "read and write, not a cloud or app folder. Pick another " +
+                "folder in Settings > Termux commands."
+        }
+        val documentId = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+            .getOrNull()
+        val pickedPath = documentId?.let { StagingRules.sharedStoragePath(it) }
+            ?: return "The staging folder must be a local shared-storage " +
+                "folder outside Android/data and Android/obb (Termux cannot " +
+                "read those since Android 11), for example " +
+                "Documents/Kakehashi. Pick another folder in Settings > " +
+                "Termux commands."
+        if (uri == workspaceUri()) {
+            return "The staging folder cannot be the workspace folder itself. " +
+                "Pick a different shared folder in Settings > Termux commands."
+        }
+        val workspacePath = workspaceUri()
+            ?.takeIf { it.authority == StagingRules.EXTERNAL_STORAGE_AUTHORITY }
+            ?.let {
+                runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull()
+            }
+            ?.let { StagingRules.sharedStoragePath(it) }
+        if (workspacePath != null &&
+            StagingRules.pathsOverlap(pickedPath, workspacePath)
+        ) {
+            return "The staging folder ($pickedPath) overlaps the workspace " +
+                "folder ($workspacePath). Pick a shared folder outside the " +
+                "workspace in Settings > Termux commands."
+        }
+        return null
+    }
     fun isConnected(): Boolean {
         val tree = workspaceUri() ?: return false
         return resolver.persistedUriPermissions.any { permission ->
@@ -40,6 +111,10 @@ class WorkspaceTools(private val context: Context) {
 
     fun workspaceLabel(): String {
         val tree = workspaceUri() ?: return "No workspace selected"
+        return labelFor(tree)
+    }
+
+    private fun labelFor(tree: Uri): String {
         val displayName = runCatching {
             val document = DocumentsContract.buildDocumentUriUsingTree(
                 tree,
@@ -168,10 +243,13 @@ class WorkspaceTools(private val context: Context) {
         ),
         ToolDefinition(
             "run_command",
-            "Run a shell command in Termux, in a mirror of the workspace; changed " +
-                "files sync back afterwards. Needs Termux with allow-external-apps " +
-                "enabled and the user's approval on every run. Timeout is capped at " +
-                "120 seconds and output is capped.",
+            "Run a shell command in Termux. The workspace is copied to a shared " +
+                "staging folder the user picked, the command runs there, and " +
+                "changed files sync back afterwards. The staging folder only " +
+                "sets the working directory: the command runs with Termux's " +
+                "full access. Needs Termux with allow-external-apps enabled, a " +
+                "staging folder chosen in Settings, and the user's approval on " +
+                "every run. Timeout is capped at 120 seconds and output is capped.",
             schema(
                 Prop("command", "string", required = true),
                 Prop("timeout_seconds", "integer", required = false),
@@ -227,8 +305,20 @@ class WorkspaceTools(private val context: Context) {
             "run_command" -> {
                 val command = CommandRules.validateCommand(args.getString("command"))
                 val timeout = CommandRules.clampTimeout(args.optInt("timeout_seconds", 0))
-                "Run in Termux (workspace mirror, ${timeout}s timeout, " +
-                    "changed files sync back):\n$command"
+                val problem = stagingProblem()
+                if (problem != null) {
+                    "Run in Termux (${timeout}s timeout) will fail: $problem\n$command"
+                } else {
+                    val workDir = StagingRules.stagingWorkDir(
+                        StagingRules.sharedStoragePath(
+                            DocumentsContract.getTreeDocumentId(stagingUri()!!),
+                        )!!,
+                    )
+                    "Run in Termux (working directory $workDir, a copy of the " +
+                        "workspace; ${timeout}s timeout; changed files sync " +
+                        "back). The folder only sets the working directory: " +
+                        "the command can do anything Termux can.\n$command"
+                }
             }
             "write_file", "append_file" ->
                 "${if (name == "write_file") "Write" else "Append to"} " +
@@ -696,14 +786,51 @@ class WorkspaceTools(private val context: Context) {
 
     // -- Termux command ---------------------------------------------------
 
+    private data class Staging(val rootUri: Uri, val workDirPath: String)
+
+    /**
+     * The staging copy's SAF root (the [StagingRules.STAGING_SUBDIR]
+     * subfolder of the user-picked shared folder, created if needed) and
+     * the real path Termux is started in. The folder only sets the
+     * working directory; it does not confine the command, which runs
+     * with Termux's full privileges.
+     */
+    private fun staging(): Staging {
+        stagingProblem()?.let { throw IllegalStateException(it) }
+        val tree = stagingUri()!!
+        val documentId = DocumentsContract.getTreeDocumentId(tree)
+        val pickedPath = StagingRules.sharedStoragePath(documentId)
+            ?: throw IllegalStateException(STAGING_SETUP)
+        val pickedRoot = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+        val existing = findChild(pickedRoot, StagingRules.STAGING_SUBDIR)
+        val rootUri = when {
+            existing == null -> DocumentsContract.createDocument(
+                resolver,
+                pickedRoot,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                StagingRules.STAGING_SUBDIR,
+            ) ?: throw IllegalStateException(
+                "Could not create the ${StagingRules.STAGING_SUBDIR} folder " +
+                    "inside the staging folder",
+            )
+            existing.directory -> existing.uri
+            else -> throw IllegalStateException(
+                "A file named ${StagingRules.STAGING_SUBDIR} already exists in " +
+                    "the staging folder; remove or rename it, or pick another " +
+                    "staging folder in Settings > Termux commands.",
+            )
+        }
+        return Staging(rootUri, StagingRules.stagingWorkDir(pickedPath))
+    }
+
     private fun runCommand(args: JSONObject): JSONObject {
         val command = CommandRules.validateCommand(args.getString("command"))
         val timeout = CommandRules.clampTimeout(args.optInt("timeout_seconds", 0))
         termux.unavailableReason()?.let { throw IllegalStateException(it) }
-        val mirror = mirrorDir()
-        val manifest = syncWorkspaceToMirror(mirror)
+        val staging = staging()
+        val manifest = syncWorkspaceToStaging(staging.rootUri)
         val startedAt = System.currentTimeMillis()
-        val result = termux.run(command, mirror, timeout)
+        val result = termux.run(command, staging.workDirPath, timeout)
         val durationMs = System.currentTimeMillis() - startedAt
         val json = JSONObject()
             .put("exit_code", result.exitCode)
@@ -713,16 +840,18 @@ class WorkspaceTools(private val context: Context) {
             .put("output_truncated", result.outputTruncated)
             .put("timeout_seconds", timeout)
             .put("duration_ms", durationMs)
-            .put("workdir", "workspace mirror")
+            .put("workdir", staging.workDirPath)
         if (result.errorCode != -1) {
             return json.put("success", false)
                 .put(
                     "error",
                     "Termux error ${result.errorCode}: ${result.errorMessage}. " +
                         "Check allow-external-apps = true in " +
-                        "~/.termux/termux.properties and that Termux has storage " +
-                        "access to the workspace mirror. Workspace changes were " +
-                        "not synced back.",
+                        "~/.termux/termux.properties, that Termux has storage " +
+                        "access (run termux-setup-storage in Termux), and that " +
+                        "it can read and write the staging folder " +
+                        "${staging.workDirPath}. Workspace changes were not " +
+                        "synced back.",
                 )
                 .put("synced_back", false)
         }
@@ -735,7 +864,7 @@ class WorkspaceTools(private val context: Context) {
                 )
                 .put("synced_back", false)
         }
-        val sync = syncMirrorBack(mirror, manifest)
+        val sync = syncStagingBack(staging.rootUri, manifest)
         json.put("synced_back", true)
             .put("changed_files", JSONArray(sync.changed))
             .put("deleted_files", JSONArray(sync.deleted))
@@ -743,74 +872,76 @@ class WorkspaceTools(private val context: Context) {
         return json.put("success", result.exitCode == 0)
     }
 
-    private fun mirrorDir(): File {
-        val base = context.getExternalFilesDir("workspace-mirror")
-            ?: throw IllegalStateException(
-                "External app storage is unavailable for the workspace mirror",
-            )
-        // The mirror lives in app-specific external storage because Termux
-        // (a different app) cannot read Kakehashi's private storage.
-        if (!base.exists()) base.mkdirs()
-        return base
-    }
-
-    private data class MirrorManifest(
+    private data class StagingManifest(
         val fileHashes: Map<String, String>,
         val directories: Set<String>,
     )
 
-    private fun syncWorkspaceToMirror(mirror: File): MirrorManifest {
-        check(mirror.canonicalPath.contains("workspace-mirror")) {
-            "Unexpected mirror path"
+    /**
+     * Replaces the staging copy with the current workspace, through SAF,
+     * and returns the SHA-256 manifest used to detect changes after the
+     * run. Only the staging subfolder's contents are deleted; the rest
+     * of the picked folder is never touched.
+     */
+    private fun syncWorkspaceToStaging(stagingRoot: Uri): StagingManifest {
+        children(stagingRoot).forEach { child ->
+            if (!DocumentsContract.deleteDocument(resolver, child.uri)) {
+                throw IllegalStateException(
+                    "Could not clear ${child.name} from the staging folder",
+                )
+            }
         }
-        mirror.listFiles()?.forEach { it.deleteRecursively() }
         val walk = walk("")
         check(!walk.truncated) {
-            "Workspace is too large to mirror for run_command (limit $MAX_WALK entries)"
+            "Workspace is too large to stage for run_command (limit $MAX_WALK entries)"
         }
         val files = walk.entries.filter { !it.directory }
-        check(files.size <= MAX_MIRROR_FILES) {
-            "Workspace has too many files to mirror for run_command " +
-                "(limit $MAX_MIRROR_FILES)"
+        check(files.size <= MAX_STAGING_FILES) {
+            "Workspace has too many files to stage for run_command " +
+                "(limit $MAX_STAGING_FILES)"
         }
         val hashes = mutableMapOf<String, String>()
         val directories = mutableSetOf<String>()
         var totalBytes = 0L
         walk.entries.forEach { entry ->
-            val target = File(mirror, entry.path)
-            check(
-                target.canonicalPath.startsWith(mirror.canonicalPath + File.separator),
-            ) { "Unsafe mirror path: ${entry.path}" }
             if (entry.directory) {
-                target.mkdirs()
+                ensureDirectoryIn(stagingRoot, entry.path)
                 directories.add(entry.path)
             } else {
-                target.parentFile?.mkdirs()
+                val target = createFile(
+                    ensureParentIn(stagingRoot, entry.path),
+                    entry.name,
+                    OCTET_STREAM,
+                )
                 val digest = MessageDigest.getInstance("SHA-256")
                 val input = resolver.openInputStream(entry.uri)
                     ?: throw IllegalStateException(
-                        "Cannot read ${entry.path} for the mirror",
+                        "Cannot read ${entry.path} for staging",
+                    )
+                val output = resolver.openOutputStream(target, "wt")
+                    ?: throw IllegalStateException(
+                        "Cannot write ${entry.path} to the staging folder",
                     )
                 input.use { stream ->
-                    target.outputStream().use { output ->
+                    output.use { sink ->
                         val buffer = ByteArray(8192)
                         while (true) {
                             val count = stream.read(buffer)
                             if (count < 0) break
                             totalBytes += count
-                            check(totalBytes <= MAX_MIRROR_BYTES) {
-                                "Workspace is too large to mirror for run_command " +
-                                    "(limit ${MAX_MIRROR_BYTES / (1024 * 1024)} MiB)"
+                            check(totalBytes <= MAX_STAGING_BYTES) {
+                                "Workspace is too large to stage for run_command " +
+                                    "(limit ${MAX_STAGING_BYTES / (1024 * 1024)} MiB)"
                             }
                             digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
+                            sink.write(buffer, 0, count)
                         }
                     }
                 }
                 hashes[entry.path] = hex(digest.digest())
             }
         }
-        return MirrorManifest(hashes, directories)
+        return StagingManifest(hashes, directories)
     }
 
     private data class SyncBackResult(
@@ -819,49 +950,42 @@ class WorkspaceTools(private val context: Context) {
         val snapshotId: String?,
     )
 
-    private fun syncMirrorBack(mirror: File, manifest: MirrorManifest): SyncBackResult {
-        val mirrorFiles = mutableMapOf<String, File>()
-        val mirrorDirs = mutableSetOf<String>()
-        var totalBytes = 0L
-        fun visit(dir: File, prefix: String) {
-            val children = dir.listFiles()?.sortedBy { it.name } ?: return
-            for (child in children) {
-                val relative = joinPath(prefix, child.name)
-                // Never follow symlinks out of the mirror.
-                if (Files.isSymbolicLink(child.toPath())) continue
-                check(
-                    child.canonicalPath.startsWith(
-                        mirror.canonicalPath + File.separator,
-                    ),
-                ) { "Unsafe mirror path: $relative" }
-                if (child.isDirectory) {
-                    mirrorDirs.add(relative)
-                    visit(child, relative)
-                } else if (child.isFile) {
-                    totalBytes += child.length()
-                    check(mirrorFiles.size < MAX_MIRROR_FILES) {
-                        "Command produced too many files to sync back " +
-                            "(limit $MAX_MIRROR_FILES)"
-                    }
-                    check(totalBytes <= MAX_MIRROR_BYTES) {
-                        "Command produced too much data to sync back " +
-                            "(limit ${MAX_MIRROR_BYTES / (1024 * 1024)} MiB)"
-                    }
-                    mirrorFiles[relative] = child
-                }
-            }
+    private fun syncStagingBack(
+        stagingRoot: Uri,
+        manifest: StagingManifest,
+    ): SyncBackResult {
+        val walk = walkIn(stagingRoot, "")
+        check(!walk.truncated) {
+            "Command produced too many files to sync back (limit $MAX_WALK entries)"
         }
-        visit(mirror, "")
-        // Mirror paths come from the filesystem, so re-validate each one
-        // before it can touch the SAF workspace.
-        mirrorFiles.keys.forEach { PathRules.validate(it, allowRoot = false) }
-        val changed = mirrorFiles.entries.filter { (path, file) ->
-            manifest.fileHashes[path] != sha256(file)
+        val stagedFiles = walk.entries.filter { !it.directory }
+        check(stagedFiles.size <= MAX_STAGING_FILES) {
+            "Command produced too many files to sync back " +
+                "(limit $MAX_STAGING_FILES)"
+        }
+        val stagedDirs = walk.entries.filter { it.directory }
+            .map { it.path }.toSet()
+        // Staged paths come from the filesystem (via the provider), so
+        // re-validate each one before it can touch the SAF workspace.
+        stagedFiles.forEach { PathRules.validate(it.path, allowRoot = false) }
+        var totalBytes = 0L
+        val stagedHashes = stagedFiles.associate { entry ->
+            val (hash, bytes) = sha256(entry.uri)
+            totalBytes += bytes
+            check(totalBytes <= MAX_STAGING_BYTES) {
+                "Command produced too much data to sync back " +
+                    "(limit ${MAX_STAGING_BYTES / (1024 * 1024)} MiB)"
+            }
+            entry.path to hash
+        }
+        val changed = stagedHashes.entries.filter { (path, hash) ->
+            manifest.fileHashes[path] != hash
         }.map { it.key }.sorted()
-        val deleted = (manifest.fileHashes.keys - mirrorFiles.keys).sorted()
+        val deleted = (manifest.fileHashes.keys - stagedHashes.keys).sorted()
         if (changed.isEmpty() && deleted.isEmpty()) {
             return SyncBackResult(emptyList(), emptyList(), null)
         }
+        val stagedByPath = stagedFiles.associateBy { it.path }
         val snapshot = snapshotBefore("run_command", changed + deleted)
         deleted.forEach { path ->
             resolveOrNull(path)?.let { DocumentsContract.deleteDocument(resolver, it) }
@@ -878,13 +1002,13 @@ class WorkspaceTools(private val context: Context) {
                 path.substringAfterLast('/'),
                 OCTET_STREAM,
             )
-            mirrorFiles.getValue(path).inputStream().use { input ->
-                writeStream(target, input, append = false)
-            }
+            val input = resolver.openInputStream(stagedByPath.getValue(path).uri)
+                ?: throw IllegalStateException("Cannot read staged file: $path")
+            input.use { stream -> writeStream(target, stream, append = false) }
         }
         // Remove directories the command deleted, deepest first, only
         // when they are empty now.
-        (manifest.directories - mirrorDirs)
+        (manifest.directories - stagedDirs)
             .sortedByDescending { path -> path.count { it == '/' } }
             .forEach { path ->
                 val uri = resolveOrNull(path)
@@ -895,17 +1019,22 @@ class WorkspaceTools(private val context: Context) {
         return SyncBackResult(changed, deleted, snapshot.id)
     }
 
-    private fun sha256(file: File): String {
+    /** SHA-256 hex digest and byte count of a document's contents. */
+    private fun sha256(uri: Uri): Pair<String, Long> {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { stream ->
+        var total = 0L
+        val input = resolver.openInputStream(uri)
+            ?: throw IllegalStateException("Cannot read staged file")
+        input.use { stream ->
             val buffer = ByteArray(8192)
             while (true) {
                 val count = stream.read(buffer)
                 if (count < 0) break
+                total += count
                 digest.update(buffer, 0, count)
             }
         }
-        return hex(digest.digest())
+        return hex(digest.digest()) to total
     }
 
     private fun hex(bytes: ByteArray): String =
@@ -981,8 +1110,11 @@ class WorkspaceTools(private val context: Context) {
     private fun findChild(parent: Uri, name: String): Child? =
         children(parent).firstOrNull { it.name == name }
 
-    private fun resolve(path: String, createDirectories: Boolean): Uri {
-        var current = root()
+    private fun resolve(path: String, createDirectories: Boolean): Uri =
+        resolveIn(root(), path, createDirectories)
+
+    private fun resolveIn(treeRoot: Uri, path: String, createDirectories: Boolean): Uri {
+        var current = treeRoot
         if (path.isEmpty()) return current
         val parts = path.split('/')
         parts.forEachIndexed { index, segment ->
@@ -1006,8 +1138,10 @@ class WorkspaceTools(private val context: Context) {
         return current
     }
 
-    private fun resolveOrNull(path: String): Uri? {
-        var current = root()
+    private fun resolveOrNull(path: String): Uri? = resolveOrNullIn(root(), path)
+
+    private fun resolveOrNullIn(treeRoot: Uri, path: String): Uri? {
+        var current = treeRoot
         if (path.isEmpty()) return current
         for (segment in path.split('/')) {
             if (!isDirectory(current)) return null
@@ -1016,7 +1150,9 @@ class WorkspaceTools(private val context: Context) {
         return current
     }
 
-    private fun walk(basePath: String): WalkResult {
+    private fun walk(basePath: String): WalkResult = walkIn(root(), basePath)
+
+    private fun walkIn(treeRoot: Uri, basePath: String): WalkResult {
         val entries = mutableListOf<Entry>()
         var truncated = false
         fun visit(dirUri: Uri, dirPath: String, depth: Int) {
@@ -1043,7 +1179,7 @@ class WorkspaceTools(private val context: Context) {
                 if (child.directory) visit(child.uri, childPath, depth + 1)
             }
         }
-        visit(resolve(basePath, createDirectories = false), basePath, 0)
+        visit(resolveIn(treeRoot, basePath, createDirectories = false), basePath, 0)
         return WalkResult(entries, truncated)
     }
 
@@ -1114,13 +1250,21 @@ class WorkspaceTools(private val context: Context) {
         }
     }
 
-    private fun ensureParent(path: String): Uri {
+    private fun ensureParent(path: String): Uri = ensureParentIn(root(), path)
+
+    private fun ensureParentIn(treeRoot: Uri, path: String): Uri {
         val parentPath = path.substringBeforeLast('/', "")
-        return if (parentPath.isEmpty()) root() else ensureDirectory(parentPath)
+        return if (parentPath.isEmpty()) {
+            treeRoot
+        } else {
+            ensureDirectoryIn(treeRoot, parentPath)
+        }
     }
 
-    private fun ensureDirectory(path: String): Uri {
-        val uri = resolve(path, createDirectories = true)
+    private fun ensureDirectory(path: String): Uri = ensureDirectoryIn(root(), path)
+
+    private fun ensureDirectoryIn(treeRoot: Uri, path: String): Uri {
+        val uri = resolveIn(treeRoot, path, createDirectories = true)
         if (!isDirectory(uri)) throw IllegalArgumentException("Not a directory: $path")
         return uri
     }
@@ -1207,6 +1351,13 @@ class WorkspaceTools(private val context: Context) {
     }
 
     companion object {
+        private const val STAGING_SETUP =
+            "run_command needs a staging folder: in Settings > Termux " +
+                "commands, pick a shared folder Termux can read and write " +
+                "(for example Documents/Kakehashi). The workspace is copied " +
+                "into a ${StagingRules.STAGING_SUBDIR} subfolder there for " +
+                "each run; Termux also needs storage access " +
+                "(termux-setup-storage)."
         private const val OCTET_STREAM = "application/octet-stream"
         private const val MAX_READ = 256 * 1024
         private const val MAX_WRITE = 1024 * 1024
@@ -1215,7 +1366,7 @@ class WorkspaceTools(private val context: Context) {
         private const val MAX_WALK_DEPTH = 16
         private const val MAX_COPY_FILES = 500
         private const val MAX_COPY_BYTES = 64L * 1024 * 1024
-        private const val MAX_MIRROR_FILES = 2_000
-        private const val MAX_MIRROR_BYTES = 64L * 1024 * 1024
+        private const val MAX_STAGING_FILES = 2_000
+        private const val MAX_STAGING_BYTES = 64L * 1024 * 1024
     }
 }

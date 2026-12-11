@@ -360,6 +360,79 @@ object CommandRules {
         "'" + value.replace("'", "'\\''") + "'"
 }
 
+/**
+ * Where `run_command` stages its copy of the workspace.
+ *
+ * The staging folder is a shared-storage folder the user picks with SAF
+ * (persisted URI permission), e.g. `Documents/Kakehashi`. Kakehashi
+ * writes the copy through SAF; Termux reads and writes the same folder
+ * through its storage access, so the folder must be somewhere both can
+ * reach. That rules out app-specific external storage
+ * (`Android/data/<app>/...`): since Android 11 other apps, Termux
+ * included, cannot read it. It also rules out Termux's private home,
+ * which Kakehashi cannot write to. The copy lives in a
+ * [STAGING_SUBDIR] subfolder of the picked folder, which Kakehashi
+ * clears before every run, so nothing else in the picked folder is
+ * touched.
+ *
+ * The staging folder only sets the command's working directory. It is
+ * not isolation: a command runs with Termux's full privileges and can
+ * reach anything Termux can (other shared files, the network, Termux's
+ * home), whether or not it is inside the staging folder.
+ */
+object StagingRules {
+    const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+    const val STAGING_SUBDIR = "kakehashi-workspace"
+
+    /**
+     * Real filesystem path for an ExternalStorageProvider tree document
+     * id (`primary:Documents/Kakehashi`, `1234-5678:Backups`), or null
+     * when the id is not a plain shared-storage path Termux can reach:
+     * malformed ids, traversal segments, and anything under
+     * `Android/data` or `Android/obb` (blocked for other apps since
+     * Android 11) are all rejected.
+     */
+    fun sharedStoragePath(documentId: String): String? {
+        val colon = documentId.indexOf(':')
+        if (colon <= 0) return null
+        val volume = documentId.substring(0, colon)
+        val relative = documentId.substring(colon + 1)
+        if (volume.any { it == '/' || it == '\\' || it.isISOControl() }) return null
+        val segments = if (relative.isEmpty()) emptyList() else relative.split('/')
+        if (segments.any {
+                it.isEmpty() || it == "." || it == ".." ||
+                    it.contains('\\') || it.any { ch -> ch.isISOControl() }
+            }
+        ) {
+            return null
+        }
+        if (segments.size >= 2 &&
+            segments[0].equals("Android", ignoreCase = true) &&
+            (segments[1].equals("data", ignoreCase = true) ||
+                segments[1].equals("obb", ignoreCase = true))
+        ) {
+            return null
+        }
+        val base = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+        return if (segments.isEmpty()) base else base + "/" + segments.joinToString("/")
+    }
+
+    /** Working directory Termux is started in: the staging copy itself. */
+    fun stagingWorkDir(pickedFolderPath: String): String =
+        pickedFolderPath.trimEnd('/') + "/" + STAGING_SUBDIR
+
+    /**
+     * True when two shared-storage paths are the same folder or one
+     * contains the other. The staging folder must not overlap the
+     * workspace, or the copy would be mirrored into itself.
+     */
+    fun pathsOverlap(first: String, second: String): Boolean {
+        val a = first.trimEnd('/')
+        val b = second.trimEnd('/')
+        return a == b || a.startsWith("$b/") || b.startsWith("$a/")
+    }
+}
+
 /** Snapshot retention: which old snapshots to prune. */
 object SnapshotRules {
     const val MAX_SNAPSHOTS = 50
