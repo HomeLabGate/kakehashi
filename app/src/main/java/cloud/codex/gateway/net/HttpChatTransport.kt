@@ -98,7 +98,14 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
             if (status !in 200..299) {
                 val responseText = connection.errorStream?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }.orEmpty()
-                throw IOException("HTTP $status: ${errorMessage(responseText)}")
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(responseText),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
             }
             if (streaming) {
                 connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -163,7 +170,14 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
             if (status !in 200..299) {
                 val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }.orEmpty()
-                throw IOException("HTTP $status: ${errorMessage(text)}")
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(text),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
             }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 ResponsesCodec.parseStream(

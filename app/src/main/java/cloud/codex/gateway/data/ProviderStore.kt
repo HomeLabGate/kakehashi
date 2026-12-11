@@ -46,6 +46,14 @@ class ProviderStore(context: Context) {
                 cooldownMs = preferences.getLong(KEY_COOLDOWN_MS, RouteTimeouts().cooldownMs),
                 firstTokenMs = preferences.getInt(KEY_FIRST_TOKEN_MS, RouteTimeouts().firstTokenMs),
             ).validated(),
+            combo = readCombo(),
+            healthCheckMinutes = preferences
+                .getInt(KEY_HEALTH_CHECK_MINUTES, GatewaySettings.DEFAULT_HEALTH_CHECK_MINUTES)
+                .coerceIn(0, MAX_HEALTH_CHECK_MINUTES),
+            localEndpointEnabled = preferences.getBoolean(KEY_LOCAL_ENDPOINT_ENABLED, false),
+            localEndpointPort = preferences
+                .getInt(KEY_LOCAL_ENDPOINT_PORT, GatewaySettings.DEFAULT_LOCAL_ENDPOINT_PORT)
+                .takeIf { it in 1024..65535 } ?: GatewaySettings.DEFAULT_LOCAL_ENDPOINT_PORT,
         )
     }
 
@@ -98,7 +106,12 @@ class ProviderStore(context: Context) {
 
     fun saveStrategy(strategy: RouteStrategy) = preferences.edit().putString(KEY_STRATEGY, strategy.name).apply()
 
-    fun saveRouting(strategy: RouteStrategy, singleProviderId: String, timeouts: RouteTimeouts) {
+    fun saveRouting(
+        strategy: RouteStrategy,
+        singleProviderId: String,
+        timeouts: RouteTimeouts,
+        healthCheckMinutes: Int = getSettings().healthCheckMinutes,
+    ) {
         val safe = timeouts.validated()
         preferences.edit()
             .putString(KEY_STRATEGY, strategy.name)
@@ -107,7 +120,68 @@ class ProviderStore(context: Context) {
             .putInt(KEY_RESPONSE_MS, safe.responseMs)
             .putLong(KEY_COOLDOWN_MS, safe.cooldownMs)
             .putInt(KEY_FIRST_TOKEN_MS, safe.firstTokenMs)
+            .putInt(KEY_HEALTH_CHECK_MINUTES, healthCheckMinutes.coerceIn(0, MAX_HEALTH_CHECK_MINUTES))
             .apply()
+    }
+
+    /**
+     * Saves the route combo. Targets are validated against the configured
+     * providers, de-duplicated in order and capped; an empty list clears the
+     * combo back to "enabled providers in order".
+     */
+    @Synchronized
+    fun saveCombo(combo: List<RouteTarget>) {
+        val known = getSettings().providers.map { it.id }.toSet()
+        val cleaned = combo
+            .map { RouteTarget(it.providerId.trim(), it.model.trim()) }
+            .filter { it.providerId in known && it.model.isNotBlank() }
+            .distinct()
+            .take(GatewaySettings.MAX_COMBO_TARGETS)
+        val array = JSONArray()
+        cleaned.forEach {
+            array.put(JSONObject().put("providerId", it.providerId).put("model", it.model))
+        }
+        preferences.edit().putString(KEY_COMBO, array.toString()).apply()
+    }
+
+    fun saveLocalEndpoint(enabled: Boolean, port: Int) {
+        require(port in 1024..65535) { "Port must be 1024–65535" }
+        preferences.edit()
+            .putBoolean(KEY_LOCAL_ENDPOINT_ENABLED, enabled)
+            .putInt(KEY_LOCAL_ENDPOINT_PORT, port)
+            .apply()
+    }
+
+    /** Stars/unstars a model for the picker without touching other fields. */
+    @Synchronized
+    fun toggleFavouriteModel(providerId: String, model: String): Boolean {
+        val providers = getSettings().providers.toMutableList()
+        val index = providers.indexOfFirst { it.id == providerId }
+        if (index < 0) return false
+        val current = providers[index].favouriteModels
+        val nowFavourite = model !in current
+        providers[index] = providers[index].copy(
+            favouriteModels = if (nowFavourite) current + model else current - model,
+        )
+        writeProviders(providers)
+        return nowFavourite
+    }
+
+    private fun readCombo(): List<RouteTarget> {
+        val raw = preferences.getString(KEY_COMBO, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val providerId = item.optString("providerId")
+                    val model = item.optString("model")
+                    if (providerId.isNotBlank() && model.isNotBlank()) {
+                        add(RouteTarget(providerId, model))
+                    }
+                }
+            }.distinct().take(GatewaySettings.MAX_COMBO_TARGETS)
+        }.getOrDefault(emptyList())
     }
     fun saveProxy(proxy: ProxyConfig) = preferences.edit()
         .putString(KEY_PROXY_HOST, proxy.host.trim())
@@ -128,7 +202,8 @@ class ProviderStore(context: Context) {
                 .put("custom", provider.custom)
                 .put("authType", provider.authType.name)
                 .put("accountLabel", provider.accountLabel)
-                .put("streaming", provider.streaming))
+                .put("streaming", provider.streaming)
+                .put("favouriteModels", JSONArray(provider.favouriteModels)))
         }
         preferences.edit().putString(KEY_PROVIDERS, array.toString()).apply()
     }
@@ -147,6 +222,9 @@ class ProviderStore(context: Context) {
         accountLabel = optString("accountLabel"),
         // Absent in provider JSON stored before streaming existed: default on.
         streaming = optBoolean("streaming", true),
+        favouriteModels = optJSONArray("favouriteModels")?.let { array ->
+            (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+        }.orEmpty(),
     )
 
     companion object {
@@ -159,5 +237,10 @@ class ProviderStore(context: Context) {
         private const val KEY_RESPONSE_MS = "response_timeout_ms"
         private const val KEY_COOLDOWN_MS = "failure_cooldown_ms"
         private const val KEY_FIRST_TOKEN_MS = "first_token_timeout_ms"
+        private const val KEY_COMBO = "route_combo"
+        private const val KEY_HEALTH_CHECK_MINUTES = "health_check_minutes"
+        private const val KEY_LOCAL_ENDPOINT_ENABLED = "local_endpoint_enabled"
+        private const val KEY_LOCAL_ENDPOINT_PORT = "local_endpoint_port"
+        private const val MAX_HEALTH_CHECK_MINUTES = 24 * 60
     }
 }
