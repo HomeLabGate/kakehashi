@@ -24,11 +24,17 @@ data class GatewayReply(val message: GatewayMessage, val providerId: String, val
  * after it the answer is committed to this provider and never switches
  * mid-answer. A tool-call delta counts even when no text is shown yet, so a
  * tool-only reply is not aborted while its arguments are still arriving.
- * Callbacks run on the transport thread.
+ * Reasoning/thinking deltas are NOT a first token: nothing has been shown,
+ * so failover stays possible, but each one is a sign of life that refreshes
+ * the first-token deadline, so a model that is still thinking is not failed
+ * over for being slow to start answering. Callbacks run on the transport
+ * thread.
  */
 interface StreamSink {
     fun onTextDelta(delta: String)
     fun onToolCallDelta() {}
+    /** Reasoning/thinking arrived; not shown, only proof the model is alive. */
+    fun onReasoningDelta() {}
     companion object {
         val NONE: StreamSink = object : StreamSink {
             override fun onTextDelta(delta: String) = Unit

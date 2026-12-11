@@ -107,6 +107,9 @@ object OpenAiCodec {
             val choice = event.optJSONArray("choices")?.optJSONObject(0) ?: continue
             choice.optString("finish_reason").takeIf { it.isNotBlank() }?.let { finishReason = it }
             val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: continue
+            // Reasoning is never shown or assembled into the reply; it only
+            // proves the model is alive, refreshing the first-token deadline.
+            if (reasoningText(delta).isNotEmpty()) sink.onReasoningDelta()
             val text = deltaText(delta.opt("content"))
             if (text.isNotEmpty()) {
                 sawDelta = true
@@ -164,6 +167,24 @@ object OpenAiCodec {
         var id: String = ""
         val name = StringBuilder()
         val arguments = StringBuilder()
+    }
+
+    /**
+     * Reasoning fragments under the field names compatible providers use:
+     * `reasoning_content` (DeepSeek-style), `reasoning` (OpenRouter-style),
+     * or `reasoning_details` entries carrying `text`/`summary`.
+     */
+    private fun reasoningText(delta: JSONObject): String {
+        (delta.opt("reasoning_content") as? String)?.takeIf { it.isNotEmpty() }?.let { return it }
+        (delta.opt("reasoning") as? String)?.takeIf { it.isNotEmpty() }?.let { return it }
+        val details = delta.optJSONArray("reasoning_details") ?: return ""
+        return buildString {
+            for (i in 0 until details.length()) {
+                val part = details.optJSONObject(i) ?: continue
+                append(part.optString("text"))
+                append(part.optString("summary"))
+            }
+        }
     }
 
     private fun deltaText(value: Any?): String = when (value) {

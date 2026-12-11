@@ -118,9 +118,16 @@ object ResponsesCodec {
                     }
                 }
                 "response.function_call_arguments.delta" -> sink.onToolCallDelta()
+                // Reasoning summary/text: not shown, but a sign of life that
+                // refreshes the first-token deadline.
+                "response.reasoning_summary_text.delta",
+                "response.reasoning_text.delta" -> {
+                    if (event.optString("delta").isNotEmpty()) sink.onReasoningDelta()
+                }
                 "response.output_item.added" -> {
-                    if (event.optJSONObject("item")?.optString("type") == "function_call") {
-                        sink.onToolCallDelta()
+                    when (event.optJSONObject("item")?.optString("type")) {
+                        "function_call" -> sink.onToolCallDelta()
+                        "reasoning" -> sink.onReasoningDelta()
                     }
                 }
                 "response.completed" -> completed = event.optJSONObject("response")

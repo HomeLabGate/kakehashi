@@ -112,6 +112,11 @@ object AnthropicCodec {
                             ?.let { builder.initialInput = it.toString() }
                         sawDelta = true
                         sink.onToolCallDelta()
+                    } else if (builder.type == "thinking" || builder.type == "redacted_thinking") {
+                        // The model started thinking: a sign of life that
+                        // refreshes the first-token deadline. The thinking
+                        // itself is not shown or assembled into the reply.
+                        sink.onReasoningDelta()
                     } else if (builder.type == "text") {
                         val text = block.optString("text")
                         if (text.isNotEmpty()) {
@@ -140,8 +145,20 @@ object AnthropicCodec {
                             sawDelta = true
                             sink.onToolCallDelta()
                         }
-                        // thinking_delta / signature_delta: not shown, and do
-                        // not count as the first token.
+                        "thinking_delta" -> {
+                            // Not shown and not a first token, but a sign of
+                            // life: refreshes the first-token deadline so a
+                            // thinking model is not failed over mid-thought.
+                            if (delta.optString("thinking").isNotEmpty()) {
+                                sink.onReasoningDelta()
+                            }
+                        }
+                        "signature_delta" -> {
+                            // End-of-thinking marker; also proof of life.
+                            if (delta.optString("signature").isNotEmpty()) {
+                                sink.onReasoningDelta()
+                            }
+                        }
                     }
                 }
                 "message_delta" -> {

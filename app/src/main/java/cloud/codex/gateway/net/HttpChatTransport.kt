@@ -13,6 +13,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
@@ -187,9 +188,12 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
      * within [RouteTimeouts.firstTokenMs] of the request being sent; that
      * unblocks whichever read (headers or stream) is waiting, and
      * [translate] turns the resulting I/O error into a
-     * [FirstTokenTimeoutException] the router can fail over on. After the
-     * first token the watchdog stands down: only the read timeout and Stop
-     * can end the stream, and the router never switches mid-answer.
+     * [FirstTokenTimeoutException] the router can fail over on. Reasoning /
+     * thinking deltas refresh that deadline (inactivity-based): a model
+     * that keeps thinking is not failed over, but if it then goes silent
+     * for a full window before showing anything, failover still happens.
+     * After the first token the watchdog stands down: only the read timeout
+     * and Stop can end the stream, and the router never switches mid-answer.
      */
     private class StreamGuard(
         private val connection: HttpURLConnection,
@@ -198,6 +202,7 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
         private val active: Boolean,
     ) {
         private val firstTokenSeen = AtomicBoolean(false)
+        private val lastSignOfLifeNanos = AtomicLong(System.nanoTime())
         private val timedOut = AtomicBoolean(false)
         private val done = AtomicBoolean(false)
         private val firstTokenMs = minOf(timeouts.firstTokenMs, timeouts.responseMs)
@@ -205,15 +210,24 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
 
         fun start() {
             if (!active) return
+            lastSignOfLifeNanos.set(System.nanoTime())
             thread(isDaemon = true, name = "kakehashi-first-token") {
-                try {
-                    Thread.sleep(firstTokenMs.toLong())
-                } catch (_: InterruptedException) {
-                    return@thread
-                }
-                if (!done.get() && !firstTokenSeen.get() && !cancellation.isCancelled) {
-                    timedOut.set(true)
-                    connection.disconnect()
+                while (!done.get() && !firstTokenSeen.get() && !cancellation.isCancelled) {
+                    val silentMs =
+                        (System.nanoTime() - lastSignOfLifeNanos.get()) / 1_000_000
+                    val remainingMs = firstTokenMs - silentMs
+                    if (remainingMs <= 0) {
+                        timedOut.set(true)
+                        connection.disconnect()
+                        return@thread
+                    }
+                    try {
+                        // Wake at the current deadline; a reasoning delta in
+                        // the meantime moves it, and the loop recomputes.
+                        Thread.sleep(remainingMs)
+                    } catch (_: InterruptedException) {
+                        return@thread
+                    }
                 }
             }
         }
@@ -227,6 +241,12 @@ class HttpChatTransport(context: Context? = null) : ChatTransport {
             override fun onToolCallDelta() {
                 firstTokenSeen.set(true)
                 sink.onToolCallDelta()
+            }
+            override fun onReasoningDelta() {
+                // Sign of life only: refresh the deadline, do not commit to
+                // this provider (nothing has been shown yet).
+                lastSignOfLifeNanos.set(System.nanoTime())
+                sink.onReasoningDelta()
             }
         }
 

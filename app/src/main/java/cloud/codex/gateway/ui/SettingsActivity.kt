@@ -65,7 +65,7 @@ class SettingsActivity : Activity() {
         responseTimeout = Ui.input(this, "Slow-response timeout, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         cooldown = Ui.input(this, "Skip a failed provider for, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         firstTokenTimeout = Ui.input(this, "First-token timeout, e.g. 30").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        listOf("Connect timeout" to connectTimeout, "First-token timeout (streaming: no token yet → next provider)" to firstTokenTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown).forEach { (label, field) ->
+        listOf("Connect timeout" to connectTimeout, "First-token timeout (streaming: no token or thinking yet → next provider)" to firstTokenTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown).forEach { (label, field) ->
             timeoutBox.addView(Ui.text(this, label, 12f, Ui.faint).apply { setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2)) })
             timeoutBox.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }

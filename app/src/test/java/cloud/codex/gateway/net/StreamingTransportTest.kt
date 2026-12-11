@@ -44,11 +44,13 @@ class StreamingTransportTest {
         val deltas = Collections.synchronizedList(mutableListOf<String>())
         val firstDelta = CountDownLatch(1)
         @Volatile var toolDeltas = 0
+        @Volatile var reasoningDeltas = 0
         override fun onTextDelta(delta: String) {
             deltas.add(delta)
             firstDelta.countDown()
         }
         override fun onToolCallDelta() { toolDeltas++ }
+        override fun onReasoningDelta() { reasoningDeltas++ }
         fun text(): String = synchronized(deltas) { deltas.joinToString("") }
     }
 
@@ -204,6 +206,122 @@ class StreamingTransportTest {
             assertTrue(failure is StreamCancelledException)
             assertEquals("start ", sink.text())
         } finally { server.close() }
+    }
+
+    @Test fun `reasoning content keeps a thinking model alive past the first token window`() {
+        // Reasoning deltas every 150 ms for ~900 ms with a 400 ms first-token
+        // window: without sign-of-life refresh this would fail over at 400 ms.
+        val thinking = SseServer { _, out ->
+            writeHeaders(out)
+            repeat(6) {
+                writeEvent(out, """{"choices":[{"delta":{"reasoning_content":"hmm "}}]}""")
+                Thread.sleep(150)
+            }
+            writeEvent(out, """{"choices":[{"delta":{"content":"answer"}}]}""")
+            writeEvent(out, """{"choices":[{"delta":{},"finish_reason":"stop"}]}""")
+            out.write("data: [DONE]\n\n".toByteArray()); out.flush()
+        }
+        val second = SseServer { _, out ->
+            writeSse(out, listOf("""{"choices":[{"delta":{"content":"second"}}]}"""))
+        }
+        try {
+            val settings = GatewaySettings(
+                providers = listOf(provider("thinking", thinking.port), provider("second", second.port)),
+                strategy = RouteStrategy.FALLBACK,
+                timeouts = RouteTimeouts(connectMs = 2_000, responseMs = 10_000, firstTokenMs = 400),
+            )
+            val sink = RecordingSink()
+            val failovers = mutableListOf<String>()
+            val reply = GatewayRouter(HttpChatTransport()).send(
+                settings, hi, emptyList(),
+                onFailover = { p, reason -> failovers.add("${p.id}: $reason") },
+                sink = sink,
+            )
+            assertEquals("thinking", reply.providerId)
+            assertEquals("answer", reply.message.content)
+            assertEquals("answer", sink.text())
+            assertTrue("reasoning deltas seen: ${sink.reasoningDeltas}", sink.reasoningDeltas >= 6)
+            assertTrue(failovers.isEmpty())
+            assertEquals(0, second.requests.get())
+        } finally { thinking.close(); second.close() }
+    }
+
+    @Test fun `anthropic thinking deltas keep the stream alive past the first token window`() {
+        val thinking = SseServer { _, out ->
+            writeHeaders(out)
+            writeEvent(out, """{"type":"message_start","message":{"usage":{"input_tokens":4}}}""")
+            writeEvent(out, """{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}""")
+            repeat(6) {
+                writeEvent(out, """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm "}}""")
+                Thread.sleep(150)
+            }
+            writeEvent(out, """{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}""")
+            writeEvent(out, """{"type":"content_block_stop","index":0}""")
+            writeEvent(out, """{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}""")
+            writeEvent(out, """{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"answer"}}""")
+            writeEvent(out, """{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
+            writeEvent(out, """{"type":"message_stop"}""")
+        }
+        val second = SseServer { _, out ->
+            writeSse(out, listOf("""{"choices":[{"delta":{"content":"second"}}]}"""))
+        }
+        try {
+            val settings = GatewaySettings(
+                providers = listOf(
+                    provider("thinking", thinking.port, Protocol.ANTHROPIC),
+                    provider("second", second.port),
+                ),
+                strategy = RouteStrategy.FALLBACK,
+                timeouts = RouteTimeouts(connectMs = 2_000, responseMs = 10_000, firstTokenMs = 400),
+            )
+            val sink = RecordingSink()
+            val failovers = mutableListOf<String>()
+            val reply = GatewayRouter(HttpChatTransport()).send(
+                settings, hi, emptyList(),
+                onFailover = { p, reason -> failovers.add("${p.id}: $reason") },
+                sink = sink,
+            )
+            assertEquals("thinking", reply.providerId)
+            assertEquals("answer", reply.message.content)
+            assertEquals("answer", sink.text())
+            assertTrue("reasoning deltas seen: ${sink.reasoningDeltas}", sink.reasoningDeltas >= 6)
+            assertTrue(failovers.isEmpty())
+            assertEquals(0, second.requests.get())
+        } finally { thinking.close(); second.close() }
+    }
+
+    @Test fun `silence after reasoning still fails over before anything is shown`() {
+        // Thinking refreshes the deadline but does not commit to the provider:
+        // a full silent window after the last reasoning delta fails over.
+        val stalls = SseServer { _, out ->
+            writeHeaders(out)
+            repeat(2) {
+                writeEvent(out, """{"choices":[{"delta":{"reasoning":"hmm "}}]}""")
+                Thread.sleep(150)
+            }
+            Thread.sleep(5_000)
+        }
+        val fast = SseServer { _, out ->
+            writeSse(out, listOf(
+                """{"choices":[{"delta":{"content":"from second"}}]}""",
+                """{"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+            ))
+        }
+        try {
+            val settings = GatewaySettings(
+                providers = listOf(provider("stalls", stalls.port), provider("fast", fast.port)),
+                strategy = RouteStrategy.FALLBACK,
+                timeouts = RouteTimeouts(connectMs = 2_000, responseMs = 10_000, firstTokenMs = 400),
+            )
+            val sink = RecordingSink()
+            val started = System.currentTimeMillis()
+            val reply = GatewayRouter(HttpChatTransport()).send(settings, hi, emptyList(), sink = sink)
+            val elapsed = System.currentTimeMillis() - started
+            assertEquals("fast", reply.providerId)
+            assertEquals("from second", reply.message.content)
+            assertEquals("from second", sink.text())
+            assertTrue("failover took ${elapsed}ms", elapsed < 4_000)
+        } finally { stalls.close(); fast.close() }
     }
 
     @Test fun `streaming toggle off uses the plain request path`() {
