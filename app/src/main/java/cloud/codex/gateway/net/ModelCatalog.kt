@@ -25,6 +25,12 @@ object ModelListCodec {
         return if (config.protocol == Protocol.ANTHROPIC) "$base/v1/models?limit=1000" else "$base/models"
     }
 
+    /** Light health-probe URL: one page entry is enough to prove reachability. */
+    fun probeUrl(config: ProviderConfig): String {
+        val base = config.baseUrl.trim().trimEnd('/')
+        return if (config.protocol == Protocol.ANTHROPIC) "$base/v1/models?limit=1" else "$base/models"
+    }
+
     /** OpenAI-compatible `{data:[{id}]}`; also Gemini native `{models:[{name, displayName}]}`. */
     fun parseOpenAi(json: JSONObject): List<ModelInfo> {
         val out = mutableListOf<ModelInfo>()
@@ -93,6 +99,61 @@ class ModelCatalog(context: Context?) {
         return result
     }
 
+    /**
+     * Light reachability probe for background health checks: GET /models,
+     * status only. The body is not parsed or cached, so an aggregator with
+     * thousands of ids costs one small request. Throws [ProviderHttpException]
+     * on a non-2xx reply; ChatGPT OAuth has no list endpoint and is rejected
+     * here so callers can skip it instead of marking it unhealthy.
+     */
+    fun probe(config: ProviderConfig, proxy: ProxyConfig, timeouts: RouteTimeouts = RouteTimeouts()) {
+        if (config.authType == AuthType.CHATGPT_OAUTH) {
+            throw IOException("ChatGPT sign-in has no model list endpoint to probe")
+        }
+        val target = URL(ModelListCodec.probeUrl(config))
+        val connection = (if (proxy.enabled) {
+            target.openConnection(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.host, proxy.port)))
+        } else target.openConnection()) as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = timeouts.connectMs
+            connection.readTimeout = timeouts.responseMs.coerceAtMost(PROBE_READ_TIMEOUT_MS)
+            connection.setRequestProperty("Accept", "application/json")
+            if (config.protocol == Protocol.ANTHROPIC) {
+                connection.setRequestProperty("anthropic-version", "2023-06-01")
+                if (config.apiKey.isNotBlank()) connection.setRequestProperty("x-api-key", config.apiKey)
+            } else if (config.apiKey.isNotBlank()) {
+                connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }.orEmpty()
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(text),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
+            }
+            // Drain a little so the connection can close cleanly, then stop:
+            // the full list is never read into memory.
+            connection.inputStream.use { stream ->
+                val buffer = ByteArray(4096)
+                var remaining = PROBE_MAX_BODY_BYTES
+                while (remaining > 0) {
+                    val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (read < 0) break
+                    remaining -= read
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun cached(config: ProviderConfig): CachedModels? {
         val raw = prefs?.getString(config.id, null) ?: return null
         return runCatching {
@@ -135,7 +196,16 @@ class ModelCatalog(context: Context?) {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) throw IOException("HTTP $status: ${errorMessage(text)}")
+            if (status !in 200..299) {
+                throw ProviderHttpException(
+                    status,
+                    errorMessage(text),
+                    ErrorClassification.parseRetryAfterMs(
+                        connection.getHeaderField("Retry-After"),
+                        System.currentTimeMillis(),
+                    ),
+                )
+            }
             JSONObject(text)
         } finally {
             connection.disconnect()
@@ -150,5 +220,9 @@ class ModelCatalog(context: Context?) {
         }
     }.getOrDefault("").ifBlank { "Model list request failed" }.take(300)
 
-    companion object { private const val MAX_PAGES = 5 }
+    companion object {
+        private const val MAX_PAGES = 5
+        private const val PROBE_READ_TIMEOUT_MS = 15_000
+        private const val PROBE_MAX_BODY_BYTES = 64 * 1024
+    }
 }

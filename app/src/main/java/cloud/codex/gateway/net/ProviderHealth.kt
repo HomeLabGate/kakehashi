@@ -1,9 +1,12 @@
 package cloud.codex.gateway.net
 
 /**
- * In-memory health and latency per provider, shared by the router and Settings.
- * A failed provider cools down (doubling per consecutive failure, capped at 8x)
- * and is moved behind healthy providers until the cooldown ends.
+ * In-memory health and latency, shared by the router, health checks and
+ * Settings. Keys are provider ids for provider-level state (probes, Settings)
+ * and "providerId\u0000model" target keys for per-model router state, so one
+ * model cooling down does not bench the provider's other models. A failed
+ * target cools down (doubling per consecutive failure, capped at 8x) and is
+ * moved behind healthy targets until the cooldown ends.
  */
 class ProviderHealth(private val clock: () -> Long = { System.currentTimeMillis() }) {
     data class Stats(
@@ -32,11 +35,31 @@ class ProviderHealth(private val clock: () -> Long = { System.currentTimeMillis(
         )
     }
 
+    /**
+     * Records a failure. By default the cooldown doubles per consecutive
+     * failure (capped at 8x). [exactCooldown] honours [cooldownMs] as given —
+     * used for a 429's Retry-After and for health-probe failures, where the
+     * wait is already decided. [penalize] false records the error for display
+     * without a streak or cooldown (a bad request is not the target's fault).
+     */
     @Synchronized
-    fun recordFailure(providerId: String, error: String, cooldownMs: Long) {
+    fun recordFailure(
+        providerId: String,
+        error: String,
+        cooldownMs: Long,
+        exactCooldown: Boolean = false,
+        penalize: Boolean = true,
+    ) {
         val old = stats[providerId] ?: Stats()
+        if (!penalize) {
+            stats[providerId] = old.copy(
+                failures = old.failures + 1,
+                lastError = error.take(200),
+            )
+            return
+        }
         val streak = old.consecutiveFailures + 1
-        val factor = 1L shl (streak - 1).coerceAtMost(3)
+        val factor = if (exactCooldown) 1L else 1L shl (streak - 1).coerceAtMost(3)
         stats[providerId] = old.copy(
             failures = old.failures + 1,
             consecutiveFailures = streak,
