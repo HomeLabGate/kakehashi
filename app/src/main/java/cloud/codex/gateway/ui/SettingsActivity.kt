@@ -1,12 +1,17 @@
 package cloud.codex.gateway.ui
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -16,7 +21,13 @@ import cloud.codex.gateway.data.ProviderConfig
 import cloud.codex.gateway.data.ProviderStore
 import cloud.codex.gateway.data.ProxyConfig
 import cloud.codex.gateway.data.RouteStrategy
+import cloud.codex.gateway.data.GatewaySettings
+import cloud.codex.gateway.data.LocalEndpointTokenStore
+import cloud.codex.gateway.data.RouteTarget
 import cloud.codex.gateway.data.RouteTimeouts
+import cloud.codex.gateway.data.UsageStore
+import cloud.codex.gateway.net.HealthCheckManager
+import cloud.codex.gateway.net.LocalEndpointManager
 import cloud.codex.gateway.net.ProviderHealth
 import cloud.codex.gateway.tools.WorkspaceTools
 
@@ -34,6 +45,13 @@ class SettingsActivity : Activity() {
     private lateinit var responseTimeout: android.widget.EditText
     private lateinit var cooldown: android.widget.EditText
     private lateinit var firstTokenTimeout: android.widget.EditText
+    private lateinit var healthInterval: android.widget.EditText
+    private lateinit var comboBox: LinearLayout
+    private lateinit var usageBox: LinearLayout
+    private lateinit var localEnabled: CheckBox
+    private lateinit var localPort: android.widget.EditText
+    private lateinit var localToken: android.widget.TextView
+    private lateinit var localStatus: android.widget.TextView
     private var providerIds: List<String> = emptyList()
     private lateinit var stagingStatus: android.widget.TextView
 
@@ -67,11 +85,16 @@ class SettingsActivity : Activity() {
         responseTimeout = Ui.input(this, "Slow-response timeout, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         cooldown = Ui.input(this, "Skip a failed provider for, e.g. 60").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         firstTokenTimeout = Ui.input(this, "First-token timeout, e.g. 30").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        listOf("Connect timeout" to connectTimeout, "First-token timeout (streaming: no token or thinking yet → next provider)" to firstTokenTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown).forEach { (label, field) ->
+        healthInterval = Ui.input(this, "Health check every N minutes, 0 = off").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        listOf("Connect timeout" to connectTimeout, "First-token timeout (streaming: no token or thinking yet → next provider)" to firstTokenTimeout, "Slow-response timeout (no reply yet → next provider)" to responseTimeout, "Cooldown after a failure" to cooldown, "Background health check (minutes, 0 = off)" to healthInterval).forEach { (label, field) ->
             timeoutBox.addView(Ui.text(this, label, 12f, Ui.faint).apply { setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2)) })
             timeoutBox.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         root.addView(timeoutBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(Ui.text(this, "Route combo", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 4)) })
+        root.addView(Ui.text(this, "Ordered (provider, model) targets tried in failover modes, so one aggregator can fail over across its models. Empty = enabled providers in order, each with its configured model. Single mode uses the first target (a combo of one).", 12f, Ui.muted))
+        comboBox = Ui.column(this)
+        root.addView(comboBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
         root.addView(Ui.text(this, "Optional HTTP(S) proxy", 14f, Ui.muted).apply { setPadding(0, Ui.dp(this, 14), 0, 0) })
         proxyHost = Ui.input(this, "Proxy host, e.g. 127.0.0.1")
         root.addView(proxyHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 6) })
@@ -109,6 +132,41 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         })
         root.addView(add, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 12) })
+        root.addView(Ui.text(this, "Usage", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8)) })
+        usageBox = Ui.column(this)
+        root.addView(usageBox)
+        root.addView(Ui.text(this, "Local OpenAI-compatible endpoint", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 4)) })
+        root.addView(Ui.text(this, "Serves http://127.0.0.1:PORT/v1/chat/completions and /v1/models to other apps on this phone while Kakehashi is open. Loopback cannot verify which app is calling, so requests need the bearer token below — treat it like an API key, and regenerate it to revoke access. Provider keys never leave Kakehashi; only models in the route above are served, without tools.", 12f, Ui.muted))
+        localEnabled = CheckBox(this).apply {
+            text = "Enable local endpoint"
+            setTextColor(Ui.ink)
+            textSize = 16f
+            buttonTintList = android.content.res.ColorStateList.valueOf(Ui.teal)
+        }
+        root.addView(localEnabled)
+        localPort = Ui.input(this, "Port, e.g. 8765").apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        root.addView(localPort, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 6) })
+        localToken = Ui.text(this, "", 12f, Ui.muted).apply {
+            setPadding(0, Ui.dp(this, 8), 0, 0)
+            setTextIsSelectable(true)
+        }
+        root.addView(localToken)
+        localStatus = Ui.text(this, "", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 4), 0, 0) }
+        root.addView(localStatus)
+        val localButtons = Ui.row(this)
+        localButtons.addView(Ui.button(this, "Save endpoint", true).apply {
+            setOnClickListener { saveLocalEndpoint() }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        localButtons.addView(Ui.button(this, "Copy token").apply {
+            setOnClickListener { copyLocalToken() }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        localButtons.addView(Ui.button(this, "Regenerate").apply {
+            setOnClickListener { regenerateLocalToken() }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        root.addView(localButtons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
         root.addView(Ui.text(this, "Local endpoints: for Ollama on an emulator host, use 10.0.2.2. On a physical phone, use the computer's LAN address and allow cleartext/local network access.", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 16), 0, 0) })
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
@@ -131,7 +189,11 @@ class SettingsActivity : Activity() {
         responseTimeout.setText((settings.timeouts.responseMs / 1000).toString())
         cooldown.setText((settings.timeouts.cooldownMs / 1000).toString())
         firstTokenTimeout.setText((settings.timeouts.firstTokenMs / 1000).toString())
+        healthInterval.setText(settings.healthCheckMinutes.toString())
         updateStrategyUi()
+        renderCombo(settings)
+        renderUsage(settings)
+        renderLocalEndpoint(settings)
         proxyHost.setText(settings.proxy.host)
         proxyPort.setText(if (settings.proxy.port == 0) "" else settings.proxy.port.toString())
         renderProviders(settings.providers)
@@ -226,8 +288,11 @@ class SettingsActivity : Activity() {
             cooldownMs = (cooldown.text.toString().toLongOrNull() ?: 60) * 1000,
             firstTokenMs = (firstTokenTimeout.text.toString().toIntOrNull() ?: 30) * 1000,
         )
-        store.saveRouting(chosen, singleId, timeouts)
+        val healthMinutes = healthInterval.text.toString().toIntOrNull()
+            ?: GatewaySettings.DEFAULT_HEALTH_CHECK_MINUTES
+        store.saveRouting(chosen, singleId, timeouts, healthMinutes)
         store.saveProxy(ProxyConfig(host, port))
+        HealthCheckManager.requestProbeSoon()
         Toast.makeText(this, "Routing saved", Toast.LENGTH_SHORT).show()
         onResume()
     }
@@ -260,14 +325,242 @@ class SettingsActivity : Activity() {
     }
 
     private fun healthLine(provider: ProviderConfig): Pair<String, Int>? {
-        val stats = ProviderHealth.shared.snapshot(provider.id) ?: return null
-        val cooling = ProviderHealth.shared.cooldownRemainingMs(provider.id)
+        val targetKey = RouteTarget(provider.id, provider.model).key
+        val stats = ProviderHealth.shared.snapshot(provider.id)
+            ?: ProviderHealth.shared.snapshot(targetKey) ?: return null
+        val targetStats = ProviderHealth.shared.snapshot(targetKey)
+        val cooling = maxOf(
+            ProviderHealth.shared.cooldownRemainingMs(provider.id),
+            ProviderHealth.shared.cooldownRemainingMs(targetKey),
+        )
+        val lastError = targetStats?.lastError ?: stats.lastError
         val avg = stats.avgLatencyMs?.let { String.format(java.util.Locale.US, "%.1f s avg", it / 1000.0) }
         return when {
-            cooling > 0 -> "✕ ${stats.lastError ?: "failed"} · skipped for ${cooling / 1000 + 1} s" to Ui.danger
-            stats.lastError != null -> "✕ last try: ${stats.lastError}" to Ui.danger
+            cooling > 0 -> "✕ ${lastError ?: "failed"} · skipped for ${cooling / 1000 + 1} s" to Ui.danger
+            lastError != null -> "✕ last try: $lastError" to Ui.danger
             else -> "↯ ${avg ?: "ok"} · ${stats.successes} ok / ${stats.failures} failed" to Ui.muted
         }
+    }
+
+    /**
+     * Re-renders only the combo list after a combo edit. Deliberately not
+     * onResume(): that reloads the routing mode and every other field from
+     * the store, discarding choices the user has made but not saved yet
+     * (adding a target used to reset an unsaved mode back to Single).
+     */
+    private fun refreshCombo() = renderCombo(store.getSettings())
+
+    private fun renderCombo(settings: GatewaySettings) {
+        comboBox.removeAllViews()
+        val names = settings.providers.associate { it.id to it.name }
+        if (settings.combo.isEmpty()) {
+            comboBox.addView(Ui.text(this, "No combo set — failover uses enabled providers in order.", 12f, Ui.faint))
+        }
+        settings.combo.forEachIndexed { index, target ->
+            // Full-width card per target: the label gets the whole row (model
+            // ids from aggregators are long) and the controls sit below it,
+            // instead of squeezing the label into what the buttons leave.
+            val card = Ui.card(this)
+            card.addView(
+                Ui.text(this, "${index + 1}. ${names[target.providerId] ?: target.providerId} · ${target.model}", 14f),
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            )
+            val controls = Ui.row(this)
+            controls.addView(Ui.button(this, "↑").apply {
+                isEnabled = index > 0
+                setOnClickListener { moveComboTarget(index, -1) }
+                layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            })
+            controls.addView(Ui.button(this, "↓").apply {
+                isEnabled = index < settings.combo.lastIndex
+                setOnClickListener { moveComboTarget(index, 1) }
+                layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            })
+            controls.addView(Ui.button(this, "✕").apply {
+                setOnClickListener {
+                    store.saveCombo(store.getSettings().combo.filterIndexed { i, _ -> i != index })
+                    refreshCombo()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            })
+            card.addView(
+                controls,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                    .apply { topMargin = Ui.dp(this@SettingsActivity, 8) },
+            )
+            comboBox.addView(
+                card,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                    .apply { bottomMargin = Ui.dp(this@SettingsActivity, 8) },
+            )
+        }
+        val actions = Ui.row(this)
+        actions.addView(Ui.button(this, "+ Add target").apply {
+            setOnClickListener { showAddComboTarget() }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        actions.addView(Ui.button(this, "Use enabled providers").apply {
+            setOnClickListener {
+                val current = store.getSettings()
+                store.saveCombo(
+                    current.providers.filter { it.enabled && it.model.isNotBlank() }
+                        .map { RouteTarget(it.id, it.model) },
+                )
+                refreshCombo()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        if (settings.combo.isNotEmpty()) {
+            actions.addView(Ui.button(this, "Clear").apply {
+                setOnClickListener { store.saveCombo(emptyList()); refreshCombo() }
+                layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            })
+        }
+        comboBox.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
+    }
+
+    private fun moveComboTarget(index: Int, delta: Int) {
+        val combo = store.getSettings().combo.toMutableList()
+        val target = index + delta
+        if (index in combo.indices && target in combo.indices) {
+            val item = combo.removeAt(index)
+            combo.add(target, item)
+            store.saveCombo(combo)
+            refreshCombo()
+        }
+    }
+
+    private fun showAddComboTarget() {
+        val settings = store.getSettings()
+        if (settings.combo.size >= GatewaySettings.MAX_COMBO_TARGETS) {
+            Toast.makeText(this, "Combo is full (${GatewaySettings.MAX_COMBO_TARGETS} targets)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val providerSpinner = darkSpinner(settings.providers.map { it.name })
+        val modelInput = Ui.input(this, "Model", settings.providers.firstOrNull()?.model.orEmpty())
+        providerSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                settings.providers.getOrNull(position)?.let { modelInput.setText(it.model) }
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        val box = Ui.column(this).apply { setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), 0) }
+        box.addView(providerSpinner, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        box.addView(modelInput, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
+        box.addView(Ui.text(this, "Same provider with different models is fine — that is the point of a combo.", 12f, Ui.muted).apply { setPadding(0, Ui.dp(this, 8), 0, 0) })
+        AlertDialog.Builder(this).setTitle("Add combo target").setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Add") { _, _ ->
+                val provider = settings.providers.getOrNull(providerSpinner.selectedItemPosition)
+                val model = modelInput.text.toString().trim()
+                when {
+                    provider == null || model.isBlank() ->
+                        Toast.makeText(this, "Choose a provider and enter a model", Toast.LENGTH_SHORT).show()
+                    RouteTarget(provider.id, model) in settings.combo ->
+                        Toast.makeText(this, "That target is already in the combo", Toast.LENGTH_SHORT).show()
+                    else -> {
+                        store.saveCombo(settings.combo + RouteTarget(provider.id, model))
+                        refreshCombo()
+                    }
+                }
+            }.show()
+    }
+
+    private fun renderUsage(settings: GatewaySettings) {
+        usageBox.removeAllViews()
+        val names = settings.providers.associate { it.id to it.name }
+        val stats = UsageStore.tracker(this).snapshot()
+        if (stats.isEmpty()) {
+            usageBox.addView(Ui.text(this, "No requests recorded yet.", 12f, Ui.faint))
+            return
+        }
+        stats.take(MAX_USAGE_ROWS).forEach { entry ->
+            val tokens = if (entry.totalTokens > 0) {
+                " · ${entry.totalTokens} tok (${entry.promptTokens} in / ${entry.completionTokens} out)"
+            } else {
+                ""
+            }
+            val latency = listOfNotNull(
+                entry.p50Ms?.let { "p50 ${formatSeconds(it)}" },
+                entry.p95Ms?.let { "p95 ${formatSeconds(it)}" },
+            ).joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" }
+            usageBox.addView(
+                Ui.text(
+                    this,
+                    "${names[entry.providerId] ?: entry.providerId} · ${entry.model} — " +
+                        "${entry.requests} req (${entry.successes} ok / ${entry.failures} failed)$tokens$latency",
+                    12f,
+                    Ui.muted,
+                ).apply { setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2)) },
+            )
+        }
+        if (stats.size > MAX_USAGE_ROWS) {
+            usageBox.addView(Ui.text(this, "+ ${stats.size - MAX_USAGE_ROWS} more targets", 12f, Ui.faint))
+        }
+        usageBox.addView(Ui.button(this, "Clear usage").apply {
+            setOnClickListener {
+                UsageStore.tracker(this@SettingsActivity).clear()
+                onResume()
+            }
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 8) })
+    }
+
+    private fun formatSeconds(ms: Long): String =
+        String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+
+    private fun renderLocalEndpoint(settings: GatewaySettings) {
+        localEnabled.isChecked = settings.localEndpointEnabled
+        localPort.setText(settings.localEndpointPort.toString())
+        val token = LocalEndpointTokenStore(this).current()
+        localToken.text = if (token.isBlank()) {
+            "No token yet — saving with the endpoint on creates one."
+        } else {
+            "Bearer token: $token"
+        }
+        localStatus.text = when {
+            LocalEndpointManager.lastError != null -> "✕ ${LocalEndpointManager.lastError}"
+            LocalEndpointManager.isRunning ->
+                "● Listening on http://127.0.0.1:${settings.localEndpointPort}/v1 (model: kakehashi/auto)"
+            settings.localEndpointEnabled -> "○ Enabled but not listening (restart the app or save again)"
+            else -> "○ Off"
+        }
+        localStatus.setTextColor(
+            if (LocalEndpointManager.isRunning) Ui.teal else Ui.muted,
+        )
+    }
+
+    private fun saveLocalEndpoint() {
+        val port = localPort.text.toString().toIntOrNull()
+        if (port == null || port !in 1024..65535) {
+            Toast.makeText(this, "Enter a port between 1024 and 65535", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            if (localEnabled.isChecked) LocalEndpointTokenStore(this).getOrCreate()
+            store.saveLocalEndpoint(localEnabled.isChecked, port)
+            LocalEndpointManager.sync(this)
+            Toast.makeText(this, "Local endpoint saved", Toast.LENGTH_SHORT).show()
+            onResume()
+        } catch (error: Exception) {
+            Toast.makeText(this, error.message ?: "Could not save endpoint", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun copyLocalToken() {
+        val token = LocalEndpointTokenStore(this).current()
+        if (token.isBlank()) {
+            Toast.makeText(this, "No token yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Kakehashi local endpoint token", token))
+        Toast.makeText(this, "Token copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun regenerateLocalToken() {
+        LocalEndpointTokenStore(this).regenerate()
+        Toast.makeText(this, "New token created; the old one no longer works", Toast.LENGTH_LONG).show()
+        onResume()
     }
 
     private fun addCustom(protocol: Protocol) {
@@ -277,6 +570,7 @@ class SettingsActivity : Activity() {
 
     companion object {
         private const val REQUEST_STAGING = 41
+        private const val MAX_USAGE_ROWS = 20
         private val STRATEGIES = listOf(RouteStrategy.SINGLE, RouteStrategy.FALLBACK, RouteStrategy.FASTEST, RouteStrategy.ROUND_ROBIN)
         private val STRATEGY_LABELS = listOf("Single provider (no cycling)", "Priority failover", "Fastest first + failover", "Round robin + failover")
     }
