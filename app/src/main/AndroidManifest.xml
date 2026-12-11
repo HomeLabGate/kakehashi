@@ -19,6 +19,17 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Kakehashi">
+        <activity android:name=".ui.PairingActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="app.nagisumi.kakehashi.action.PAIR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service android:name=".integration.IntegrationService" android:exported="true">
+            <intent-filter>
+                <action android:name="app.nagisumi.kakehashi.action.INTEGRATION" />
+            </intent-filter>
+        </service>
         <activity android:name=".ui.ProviderEditActivity" android:exported="false" />
         <!-- Receives Termux command results through our PendingIntent. -->
         <receiver
