@@ -14,8 +14,11 @@ class AgentController(context: Context, private val listener: Listener) {
     interface Listener {
         fun onMessage(message: GatewayMessage, providerId: String = "")
         fun onToolStarted(name: String, arguments: String) {}
-        /** Called on the agent thread before write/delete tools; block for UI. */
-        fun onToolApproval(name: String, arguments: String): Boolean = true
+        /**
+         * Called on the agent thread before any tool that writes or runs
+         * a command; block for UI. [detail] is a diff/command preview.
+         */
+        fun onToolApproval(name: String, arguments: String, detail: String = ""): Boolean = true
         fun onToolActivity(name: String, arguments: String, result: String)
         fun onBusyChanged(busy: Boolean)
         fun onStatus(status: String)
@@ -98,10 +101,11 @@ class AgentController(context: Context, private val listener: Listener) {
                         onStatus("Running ${call.name}")
                         onToolStarted(call.name, call.argumentsJson)
                     }
-                    val needsApproval = call.name in APPROVAL_TOOLS
+                    val needsApproval = tools.requiresApproval(call.name)
                     val approved = !needsApproval || listener.onToolApproval(
                         call.name,
                         call.argumentsJson,
+                        tools.approvalPreview(call.name, call.argumentsJson) ?: "",
                     )
                     val result = when {
                         stopRequested ->
@@ -151,6 +155,5 @@ class AgentController(context: Context, private val listener: Listener) {
 
     companion object {
         private const val MAX_TURNS = 10
-        private val APPROVAL_TOOLS = setOf("write_file", "append_file", "delete_file")
     }
 }

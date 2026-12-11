@@ -18,6 +18,7 @@ import cloud.codex.gateway.data.ProxyConfig
 import cloud.codex.gateway.data.RouteStrategy
 import cloud.codex.gateway.data.RouteTimeouts
 import cloud.codex.gateway.net.ProviderHealth
+import cloud.codex.gateway.tools.WorkspaceTools
 
 class SettingsActivity : Activity() {
     private lateinit var store: ProviderStore
@@ -33,6 +34,7 @@ class SettingsActivity : Activity() {
     private lateinit var responseTimeout: android.widget.EditText
     private lateinit var cooldown: android.widget.EditText
     private var providerIds: List<String> = emptyList()
+    private lateinit var stagingStatus: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +77,23 @@ class SettingsActivity : Activity() {
         root.addView(proxyPort, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 6) })
         root.addView(Ui.button(this, "Save routing and proxy", true).apply { setOnClickListener { saveGlobal() } }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(this@SettingsActivity, 10) })
 
+        root.addView(Ui.text(this, "Termux commands (optional)", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8)) })
+        root.addView(Ui.text(this, "run_command copies the workspace into a shared staging folder, runs the command in Termux there, and syncs changed files back. Pick a folder Termux can also read and write, for example Documents/Kakehashi; Kakehashi uses a kakehashi-workspace subfolder inside it and clears that subfolder before every run, so do not keep files there. Folders under Android/data will not work: since Android 11 Termux cannot read other apps' app-specific storage. Termux also needs allow-external-apps = true in ~/.termux/termux.properties, storage access (termux-setup-storage), and the 'Run commands in Termux environment' permission for Kakehashi. The staging folder only sets the working directory: an approved command can do anything Termux can.", 13f, Ui.muted))
+        stagingStatus = Ui.text(this, "", 13f, Ui.teal).apply { setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6)) }
+        root.addView(stagingStatus)
+        val stagingButtons = Ui.row(this)
+        stagingButtons.addView(Ui.button(this, "Choose staging folder").apply {
+            setOnClickListener { chooseStagingFolder() }
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        })
+        stagingButtons.addView(Ui.button(this, "Clear").apply {
+            setOnClickListener {
+                WorkspaceTools(this@SettingsActivity).clearStagingFolder()
+                refreshStagingStatus()
+            }
+        })
+        root.addView(stagingButtons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
         root.addView(Ui.text(this, "Providers", 19f, bold = true).apply { setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8)) })
         providers = Ui.column(this)
         root.addView(providers)
@@ -113,6 +132,53 @@ class SettingsActivity : Activity() {
         proxyHost.setText(settings.proxy.host)
         proxyPort.setText(if (settings.proxy.port == 0) "" else settings.proxy.port.toString())
         renderProviders(settings.providers)
+        refreshStagingStatus()
+    }
+
+    private fun chooseStagingFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+        )
+        startActivityForResult(intent, REQUEST_STAGING)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_STAGING || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val tools = WorkspaceTools(this)
+        val problem = tools.stagingProblem(uri, checkGrant = false)
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        tools.setStagingFolder(uri)
+        refreshStagingStatus()
+        Toast.makeText(this, "Staging folder saved", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshStagingStatus() {
+        if (!::stagingStatus.isInitialized) return
+        val tools = WorkspaceTools(this)
+        val problem = tools.stagingProblem()
+        stagingStatus.text = if (tools.stagingUri() == null) {
+            "No staging folder selected; run_command is off."
+        } else if (problem != null) {
+            "${tools.stagingLabel()}: $problem"
+        } else {
+            "Staging folder: ${tools.stagingLabel()}"
+        }
+        stagingStatus.setTextColor(if (problem == null) Ui.teal else Ui.danger)
     }
 
     private fun renderProviders(items: List<ProviderConfig>) {
@@ -206,6 +272,7 @@ class SettingsActivity : Activity() {
     }
 
     companion object {
+        private const val REQUEST_STAGING = 41
         private val STRATEGIES = listOf(RouteStrategy.SINGLE, RouteStrategy.FALLBACK, RouteStrategy.FASTEST, RouteStrategy.ROUND_ROBIN)
         private val STRATEGY_LABELS = listOf("Single provider (no cycling)", "Priority failover", "Fastest first + failover", "Round robin + failover")
     }
