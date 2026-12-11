@@ -380,10 +380,15 @@ class MainActivity : Activity(), AgentController.Listener {
         if (!::agent.isInitialized) return
         val settings = ProviderStore(this).getSettings()
         val provider = settings.providers.firstOrNull { it.enabled }
+        val single = settings.singleProvider()
         routeCaption = when {
+            settings.strategy == cloud.codex.gateway.data.RouteStrategy.SINGLE && single != null ->
+                getString(R.string.provider_single, single.name, single.model.ifBlank { "?" })
             provider == null -> getString(R.string.provider_setup_action)
             settings.strategy == cloud.codex.gateway.data.RouteStrategy.ROUND_ROBIN ->
                 getString(R.string.provider_round_robin)
+            settings.strategy == cloud.codex.gateway.data.RouteStrategy.FASTEST ->
+                getString(R.string.provider_fastest)
             else -> getString(R.string.provider_first_in_route, provider.name)
         }
         val connected = agent.workspaceConnected()
@@ -504,7 +509,7 @@ class MainActivity : Activity(), AgentController.Listener {
 
     private fun showEmptyState() {
         val settings = ProviderStore(this).getSettings()
-        val hasProvider = settings.providers.any { it.enabled }
+        val hasProvider = settings.hasRoute()
         val panel = Ui.column(this).apply {
             setPadding(Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 8))
         }
@@ -632,7 +637,7 @@ class MainActivity : Activity(), AgentController.Listener {
                     this,
                     when {
                         isError -> getString(R.string.error_title)
-                        providerId.isNotBlank() -> providerId
+                        providerId.isNotBlank() -> providerLabel(providerId)
                         else -> getString(R.string.assistant)
                     },
                     11f,
@@ -850,4 +855,9 @@ class MainActivity : Activity(), AgentController.Listener {
 
     companion object { private const val REQUEST_WORKSPACE = 42
         private const val REQUEST_VOICE = 43 }
+
+    /** Shows "Name · model" instead of the internal id (custom ids are UUIDs). */
+    private fun providerLabel(id: String): String =
+        ProviderStore(this).getSettings().providers.firstOrNull { it.id == id }
+            ?.let { "${it.name} · ${it.model}" } ?: id
 }

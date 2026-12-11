@@ -74,14 +74,16 @@ class AgentController(context: Context, private val listener: Listener) {
                 ) + TranscriptSanitizer.sanitize(transcript())
                 emit { onStatus("Contacting provider…") }
                 val reply = router.send(
-                    settings.providers,
-                    settings.strategy,
-                    settings.proxy,
+                    settings,
                     messages,
                     tools.definitions(),
-                ) { provider ->
-                    emit { onStatus("Trying ${provider.name} · ${provider.model}") }
-                }
+                    onAttempt = { provider ->
+                        emit { onStatus("Trying ${provider.name} · ${provider.model}") }
+                    },
+                    onFailover = { provider, reason ->
+                        emit { onStatus("${provider.name}: $reason · switching provider") }
+                    },
+                )
                 synchronized(transcript) { transcript.add(reply.message) }
                 if (reply.message.content.isNotBlank()) {
                     emit { onMessage(reply.message, reply.providerId) }
