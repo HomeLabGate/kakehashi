@@ -1,0 +1,13 @@
+Kakehashi — part of Nagisumi
+Copyright (C) 2026 Pourya FA and contributors
+https://github.com/HomeLabGate/kakehashi
+
+Kakehashi's own source code is licensed under the GNU General Public License,
+version 3 or (at your option) any later version (GPL-3.0-or-later).
+See LICENSE. Original contributors retain their credits and notices.
+
+The Gradle Wrapper scripts and JAR come from Gradle under Apache-2.0. Their
+original notices are retained; see licenses/Apache-2.0.txt. Third-party test
+dependencies retain their own licenses. The Ink bridge is adapted from the
+Kakehashi mark shipped in the Nagisumi icon pack. No rights to project names,
+logos or identities are granted by the software license.

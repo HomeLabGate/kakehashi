@@ -1,4 +1,6 @@
-# Kakehashi: Android AI gateway
+# Kakehashi
+
+**The AI workspace app in the [Nagisumi family](https://homelabgate.github.io/Nagisumi/).**
 
 A lightweight native Android agent harness with multi-provider chat, OpenAI/Anthropic-compatible APIs, failover routing, rate limits, an optional HTTP proxy, and tools scoped to a user-selected workspace folder.
 
@@ -20,7 +22,7 @@ A lightweight native Android agent harness with multi-provider chat, OpenAI/Anth
 Requirements: JDK 17, Android SDK Platform 37, and Git. The build uses the same Gradle (9.9.1) and Android Gradle Plugin (9.5.1) versions as Nagisumi, so a machine that builds Nagisumi needs no new downloads.
 
 ```bash
-git clone https://github.com/PouryaFA81/kakehashi.git
+git clone https://github.com/HomeLabGate/kakehashi.git
 cd kakehashi
 ./gradlew testDebugUnitTest assembleDebug
 ```
@@ -83,3 +85,8 @@ Alternatively, copy `app-debug.apk` to the phone and open it. Android will ask p
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module map. No API keys, local SDK paths, build outputs, or signing material should be committed.
+
+## License
+
+Kakehashi’s own source is [GPL-3.0-or-later](LICENSE). The Gradle wrapper and
+other third-party components retain their licenses; see [NOTICE](NOTICE).
